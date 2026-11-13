@@ -1,0 +1,20 @@
+# 生成物（Yosys JSON・シミュ・合成・P&R の出力）はすべて build/ に出す
+/build/
+*.vcd
+*.fst
+*.vvp
+*.log
+*.jou
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+/.venv/
+/.pytest_cache/
+
+# エディタ / OS
+*~
+*.swp
+.DS_Store
+.vscode/
