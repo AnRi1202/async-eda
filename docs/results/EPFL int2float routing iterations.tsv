@@ -1,0 +1,3 @@
+route	delays	budgets_ns	max_slack_ns	min_slack_ns	min_margin_pct
+1	[1]	[10.0]	7.902822396	-10.943284501	-46.576099
+2	[8]	[2.2]	0.394026145	0.141951784	49.617792

@@ -28,7 +28,8 @@ def _registers(nl: Netlist) -> list[FlipFlop]:
     if any(p["direction"] == "inout" for p in nl.ports.values()):
         raise ValueError("inout ports are unsupported")
     for cell in nl.cells.values():
-        if cell["type"] != "$adff" and cell["type"] not in _COMBINATIONAL:
+        # Flatten records removed instance names in $scopeinfo metadata cells.
+        if cell["type"] not in ("$adff", "$scopeinfo") and cell["type"] not in _COMBINATIONAL:
             raise ValueError(f"unsupported pipeline cell {cell['type']}")
     for ff in ffs:
         cell = nl.cells[ff.cell]
@@ -69,7 +70,7 @@ def _prove_idle_holds(nl, registers, enable, directory):
     """Prove a skipped synchronous edge cannot change state, for arbitrary Q and inputs."""
     before = [bit for ff in registers for bit in ff.q]
     after = [bit for ff in registers for bit in ff.d]
-    cells = {name: cell for name, cell in nl.cells.items() if cell["type"] != "$adff"}
+    cells = {name: cell for name, cell in nl.cells.items() if cell["type"] in _COMBINATIONAL}
     # Expose all former FF outputs as independent SAT inputs and compare D against Q.
     ports = {f"pi_{i}": p for i, p in enumerate(nl.ports.values()) if p["direction"] == "input"}
     ports["state"] = {"direction": "input", "bits": before}

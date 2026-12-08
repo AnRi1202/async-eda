@@ -16,7 +16,7 @@ python3 backend/sky130hd/generated_flow.py pipe3
 
 Check that `$SKY130_MODELS` contains `sky130_fd_sc_hd.v` and `primitives.v`. This repository supplies the click and delay-line wrappers. Keep third-party PDK and cell models in their respective tool installations. To use a compatible alternative ORFS build, set `ORFS_IMAGE`. The pinned image is the reference for the reported experiments.
 
-The flow prints the run directory under `build/sky130hd/pipe3/generated_*/`. Each numbered subdirectory is one routed iteration. It starts with one buffer per link, sizes the delay based on extracted paths, and checks the new route. The default required bundling margin is 20%. Use `--margin 0.25` to request 25% and `--max-routes` to bound the number of routing attempts. The same entry point accepts `fifo4`, `pipe4`, `gcd4` and `gcd_transaction`.
+The flow prints the run directory under `build/sky130hd/pipe3/generated_*/`. Each numbered subdirectory is one routed iteration. It starts with one buffer per link, sizes the delay based on extracted paths, and checks the new route. The default required bundling margin is 20%. Use `--margin 0.25` to request 25% and `--max-routes` to bound the number of routing attempts. The same entry point accepts `fifo4`, `pipe4`, `gcd4`, `gcd_transaction` and the [EPFL int2float benchmark](Public%20benchmark%20verification.md).
 
 For a reference run at TT, 25 °C and 1.80 V, `pipe3` started at a minimum bundling margin of −26.6%. The second route used six buffers on the first link and one on the second. Its minimum margin was +40.4%, with worst max/min slacks of +0.089/+0.126 ns. Each of the three final SDF simulations applied 311 interconnect delays and matched 67 output transactions. The workbench’s 12/4 buffer preset reproduces the behavioral reference example.
 
@@ -35,8 +35,8 @@ A successful run checks the configured margin, nonnegative constrained slacks, a
 
 The autonomous GCD uses forward and return delay lines. Its controller must also wait long enough for the next step-enable decision to settle. The optional `--corner-libs` argument accepts a directory of sky130hd NLDM Liberty files for this design. The experiment changes cell libraries while holding the routed geometry and extracted interconnect fixed.
 
-The checked-in result tables accompany the Japanese experiment report. The timing table distinguishes a single fixed budget applied across corners from a budget fitted and rechecked at each corner. The energy estimates combine simulated switching activity with the physical-design models.
+The checked-in result tables accompany the GCD experiment report. The timing table distinguishes a single fixed budget applied across corners from a budget fitted and rechecked at each corner. The energy estimates combine simulated switching activity with the physical-design models.
 
-- [GCD post-route validation and comparison (Japanese)](自律GCDの配線後検証と同期回路との比較.md)
+- [GCD post-route validation and comparison](Autonomous%20GCD%20after%20routing.md)
 - [GCD timing and functional results by PVT corner](results/GCD%20timing%20and%20functional%20results%20by%20PVT%20corner.tsv)
 - [GCD transaction area, latency and energy](results/GCD%20transaction%20area%20latency%20and%20energy.tsv)

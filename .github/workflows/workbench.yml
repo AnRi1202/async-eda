@@ -17,6 +17,15 @@ jobs:
           github-token: ${{ github.token }}
       - name: Test conversion, transactions and local UI endpoints
         run: PYTHONPATH=src python3 -m unittest discover -s tests -v
+      - name: Fetch the reference asynchronous circuits
+        uses: actions/checkout@v4
+        with:
+          repository: zuzkajelcicova/Async-Click-Library
+          ref: 4e3c80fec214222e2d2934e93969e34939116985
+          path: build/public-benchmarks/Async-Click-Library
+          persist-credentials: false
+      - name: Compare GCD, Fibonacci and EPFL int2float transactions
+        run: python3 benchmarks/verify.py --click-source build/public-benchmarks/Async-Click-Library
       - name: Generate the static gallery from RTL and compare simulation traces
         run: python3 workbench/app.py --export
       - uses: actions/upload-pages-artifact@v3

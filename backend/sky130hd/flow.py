@@ -87,6 +87,11 @@ def post_route(results, post, pairs, prefix, *, library=None, sdc=None):
     return table, summary
 
 
+def example_sources(example):
+    directory = ROOT / "examples" / example
+    return [directory / f"{example}.v", *sorted((directory / "rtl").glob("*.v"))]
+
+
 def simulate(example, post, out, n, *, timing_seed=7, interconnect=False, min_outputs=None, synchronous_gate=False, period_ns=None, activity=False, arrival_ns=None):
     # 3. SDF つきゲートレベルシミュ（iverilog）
     sim = out / "gatesim"
@@ -123,7 +128,7 @@ def simulate(example, post, out, n, *, timing_seed=7, interconnect=False, min_ou
         print(f"SDF annotation: {applied}/{expected} interconnects", flush=True)
 
     # 4. 同期版（RTL）と出力トークン列を比べる
-    sync = read_trace(run_iverilog([ex / f"tb_{example}.v", ex / f"{example}.v"], sim, "sync",
+    sync = read_trace(run_iverilog([ex / f"tb_{example}.v", *example_sources(example)], sim, "sync",
                                    params=params, top=f"tb_{example}"))
     gate = read_trace(log)
     bad = compare({"out": sync["out"]}, {"out": gate.get("out", [])}, min_len=n + 1 if min_outputs is None else min_outputs)

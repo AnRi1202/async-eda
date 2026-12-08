@@ -1,5 +1,7 @@
 # Circuit workbench guide
 
+[All documentation](README.md) · [日本語入門](はじめての非同期回路変換.md) · [Public benchmark results](Public%20benchmark%20verification.md)
+
 The [public workbench](https://anri1202.github.io/async-eda/) opens a ready-to-inspect conversion. Every published example is generated from this repository’s RTL and simulated during the gallery build. A design can be shared with its own URL, such as the [autonomous GCD](https://anri1202.github.io/async-eda/#gcd_transaction).
 
 ## Read a region map

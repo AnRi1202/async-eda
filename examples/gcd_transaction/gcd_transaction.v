@@ -1,9 +1,9 @@
 // Synchronous transaction engine. A free-running clock advances the state when
 // step_enable is high. The ICG implementation supplies only enabled edges.
-module gcd_transaction #(parameter CLOCK_ENABLE = 1) (input clk, rst_n, in_req, out_ack, input [3:0] a, b,
-                       output reg in_ack, out_req, output reg [3:0] result,
+module gcd_transaction #(parameter CLOCK_ENABLE = 1, WIDTH = 4) (input clk, rst_n, in_req, out_ack, input [WIDTH-1:0] a, b,
+                       output reg in_ack, out_req, output reg [WIDTH-1:0] result,
                        output step_enable);
-    reg [3:0] x, y;
+    reg [WIDTH-1:0] x, y;
     reg busy;
     assign step_enable = busy || ((in_req != in_ack) && (out_req == out_ack));
     always @(posedge clk or negedge rst_n) begin

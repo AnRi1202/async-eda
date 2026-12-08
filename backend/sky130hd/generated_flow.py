@@ -9,7 +9,7 @@ from tempfile import mkdtemp
 
 from constraints import write_sdc
 from gcd_restart import check_gcd_restart
-from flow import HERE, ROOT, post_route, sh, simulate
+from flow import HERE, ROOT, example_sources, post_route, sh, simulate
 from async_eda.flowcheck import read_trace
 from async_eda.netlist import load_json, synth_to_json
 from async_eda.pipeline import generate_pipeline, pipeline_regions
@@ -21,7 +21,7 @@ def in_container(path):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("example", choices=("fifo4", "pipe3", "pipe4", "gcd4", "gcd_transaction"))
+    ap.add_argument("example", choices=("fifo4", "pipe3", "pipe4", "gcd4", "gcd_transaction", "epfl_int2float"))
     ap.add_argument("--margin", type=float, default=0.20)
     ap.add_argument("--max-routes", type=int, default=6)
     ap.add_argument("--corner-libs", type=Path, help="close the autonomous GCD bundling margin across these NLDM libraries")
@@ -38,7 +38,7 @@ def main():
     print(work, flush=True)
     autonomous = name == "gcd_transaction"
     feedback = name == "gcd4" or autonomous
-    source = synth_to_json([ROOT / "examples" / name / f"{name}.v"], name, work / "sync.json", check=True,
+    source = synth_to_json(example_sources(name), name, work / "sync.json", check=True,
                            unmap_enable=feedback)
     depth = 2 if feedback else len(pipeline_regions(load_json(source, name)))
     edges = [(i, i + 1, "A") for i in range(depth - 1)]
@@ -97,7 +97,7 @@ def main():
                 if any(additions):
                     delays = [n + inc for n, inc in zip(delays, additions)]
                     continue
-            n = 256 if feedback else 64
+            n = 2048 if name == "epfl_int2float" else (256 if feedback else 64)
             for seed in (7, 11, 23):
                 gate, bad = simulate(name, post, out, n, timing_seed=seed, interconnect=True, min_outputs=n if autonomous else n + 1)
                 values = gate.get("out", [])

@@ -1,5 +1,7 @@
 # 非同期 EDA ツール 開発計画書
 
+[English](Development%20plan%20and%20results.md) · [ドキュメント一覧](README.md)
+
 作成 2026-11-12（フェーズ 0 開始時点）。方式の細部は「束データ方式 決定メモ.md」を正とする。
 
 ## 目的

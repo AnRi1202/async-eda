@@ -2,7 +2,7 @@
 
 Turn a supported synchronous Verilog design into a bundled-data asynchronous circuit. Yosys preserves the datapath while async-eda groups registers into regions, gives each region a local clock pulse from a click controller, and inserts delay lines on the handshake paths. The optional SkyWater 130 nm backend generates timing constraints and uses OpenROAD/OpenSTA to size those delays after routing.
 
-**[Open the circuit workbench](https://anri1202.github.io/async-eda/)** · [Workbench guide](docs/Workbench%20guide.md) · [日本語の使い方](docs/はじめての非同期回路変換.md)
+**[Open the circuit workbench](https://anri1202.github.io/async-eda/)** · [English documentation](docs/README.md) · [Public benchmark results](docs/Public%20benchmark%20verification.md) · [日本語の使い方](docs/はじめての非同期回路変換.md)
 
 [![Arithmetic pipeline in the workbench. The selected second region contains the nine-bit sum register.](docs/images/Arithmetic%20pipeline%20in%20the%20workbench.png)](https://anri1202.github.io/async-eda/#pipe3)
 
@@ -47,8 +47,9 @@ The gallery compares simulated RTL transactions. The separate sky130hd flow gene
 | --- | --- |
 | Choose the conversion mode, inspect a trace or fix a rejected design | [Workbench guide](docs/Workbench%20guide.md) |
 | Generate SDC, tune delay lines and reproduce a routed example | [Sky130 timing and verification guide](docs/Sky130%20timing%20and%20verification.md) |
-| Compare autonomous GCD with synchronous and clock-gated RTL | [配線後の検証・比較と結果表](docs/自律GCDの配線後検証と同期回路との比較.md) |
-| Understand the design decisions and development history | [方式の決定](docs/束データ方式%20決定メモ.md) and [開発計画](docs/非同期EDAツール%20開発計画書.md) |
+| Reproduce public asynchronous references and a routed EPFL datapath | [Public benchmark verification](docs/Public%20benchmark%20verification.md) |
+| Compare autonomous GCD with synchronous and clock-gated RTL | [Autonomous GCD after routing](docs/Autonomous%20GCD%20after%20routing.md) |
+| Understand the design decisions and development history | [Bundled-data design decisions](docs/Bundled-data%20design%20decisions.md) and [development plan and results](docs/Development%20plan%20and%20results.md) |
 | Run the regression suite | `PYTHONPATH=src python3 -m unittest discover -s tests -v` |
 
 The examples include both a synchronous input and a testbench. Behavioral click and delay-line models live in [cells](cells), with separate [sky130hd implementations](cells/sky130hd) for synthesis. Build outputs stay under `build/`.
