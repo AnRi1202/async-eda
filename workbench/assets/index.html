@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="description" content="Explore and convert bundled-data asynchronous circuits. Inspect click regions, Verilog and simulated output transactions.">
+  <title>async-eda · Circuit workbench</title>
+  <link rel="icon" href="favicon.ico">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="app.js"></script>
+</head>
+<body>
+<header class="bar">
+  <div class="brand"><span class="mark" aria-hidden="true"><i></i></span>async-eda</div>
+  <span class="product">Circuit workbench</span>
+  <nav aria-label="Project links"><a href="https://github.com/AnRi1202/async-eda/blob/main/docs/Workbench%20guide.md">User guide</a><a href="https://github.com/AnRi1202/async-eda">GitHub <span aria-hidden="true">↗</span></a></nav>
+</header>
+<div class="frame">
+  <aside>
+    <h2>Design library</h2>
+    <nav id="library" aria-label="Example designs"></nav>
+    <div class="local"><button id="convert" type="button"><b aria-hidden="true">＋</b> Convert your RTL</button></div>
+  </aside>
+  <main id="main" aria-label="Design inspector" aria-busy="true">
+    <p id="loading" role="status">Opening the design library…</p>
+    <div id="inspector" hidden>
+      <div class="design-heading">
+        <p class="kind"><span class="kind-dot"></span><span id="mode"></span></p>
+        <h1 id="title"></h1><p id="description"></p>
+      </div>
+      <section class="schematic" aria-labelledby="map-title">
+        <div class="map-head"><h2 id="map-title">Region map</h2><span id="map-summary"></span></div>
+        <div class="drawing" tabindex="0" role="region" aria-label="Scrollable region diagram">
+          <div class="diagram" id="diagram"></div>
+        </div>
+        <div class="map-foot"><span><i class="line-key"></i> Forward request</span><span><i class="region-key"></i> Click region</span><span id="return-key" hidden><i class="return-key"></i> Return delay</span></div>
+      </section>
+      <section class="details" aria-label="Design details">
+        <div class="tabs" aria-label="Inspection views" role="tablist">
+          <button id="register-tab" role="tab" aria-controls="panel" data-view="registers">Registers</button>
+          <button id="source-tab" role="tab" aria-controls="panel" data-view="source">Input RTL</button>
+          <button id="verilog-tab" role="tab" aria-controls="panel" data-view="verilog">Generated Verilog</button>
+          <button id="trace-tab" role="tab" aria-controls="panel" data-view="trace">Simulation</button>
+        </div>
+        <div id="panel" role="tabpanel" tabindex="0"></div>
+      </section>
+    </div>
+  </main>
+</div>
+<dialog id="converter" aria-labelledby="convert-title">
+  <div class="dialog-head"><h2 id="convert-title">Convert your RTL</h2><button id="close" aria-label="Close" type="button">×</button></div>
+  <div id="hosted-help" hidden>
+    <p>Run the workbench on your computer to convert a Verilog file with Yosys. The public gallery contains the five bundled designs.</p>
+    <pre>git clone https://github.com/AnRi1202/async-eda.git
+cd async-eda
+python3 workbench/app.py</pre>
+    <p>With Python, Yosys and Icarus Verilog on your PATH, open the local address printed in the terminal.</p>
+    <a href="https://github.com/AnRi1202/async-eda/blob/main/docs/Workbench%20guide.md">Read the setup guide ↗</a>
+  </div>
+  <form id="conversion" hidden>
+    <p>Choose a self-contained Verilog file. Yosys runs on this computer.</p>
+    <label>RTL file<input type="file" accept=".v,.sv,text/plain" id="file" required></label>
+    <div class="fields">
+      <label>Top module<input id="top" required pattern="[A-Za-z_][A-Za-z0-9_]*" autocomplete="off" placeholder="pipe3"></label>
+      <label>Conversion mode<select id="convert-mode"><option value="pipeline">Linear pipeline</option><option value="feedback">Stepped feedback</option><option value="autonomous">Autonomous feedback</option></select></label>
+    </div>
+    <label id="enable-field" hidden>Step-enable output<input id="enable" value="step_enable" autocomplete="off"></label>
+    <label>Delay lengths <small>Optional, in buffer stages</small><input id="delays" placeholder="One per link, e.g. 12 4" autocomplete="off"></label>
+    <p id="form-hint">Leave delay lengths blank to use one buffer per link.</p>
+    <pre class="error" id="form-error" role="alert" hidden></pre>
+    <button class="primary" id="run" type="submit">Generate Verilog</button>
+  </form>
+</dialog>
+</body>
+</html>
