@@ -78,6 +78,13 @@ endmodule
         self.assertIn("cell_1 u_c1_g_u_phase  (.Q(u_c1_phase ), .CLK(c1));", v.read_text())
         self.assertIn("(INSTANCE u_c1_g_u_phase)", sdf.read_text())
 
+    def test_interconnect_pins(self):
+        (self.dir / "n.v").write_text("")
+        (self.dir / "n.sdf").write_text(
+            r"(INTERCONNECT in[0] u_c1\.inst\[0\]/A (0.001:0.001:0.001))")
+        _, sdf = sanitize_for_iverilog(self.dir / "n.v", self.dir / "n.sdf", self.dir / "out")
+        self.assertIn("in[0] u_c1_inst_0_/A", sdf.read_text())
+
     def test_add_specify(self):
         (self.dir / "m.v").write_text(self.MODELS)
         (self.dir / "s.sdf").write_text(self.SDF)

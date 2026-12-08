@@ -156,7 +156,7 @@ def load_json(path: str | Path, top: str | None = None) -> Netlist:
 
 
 def synth_to_json(sources: Iterable[str | Path], top: str, out_json: str | Path,
-                  yosys: str = "yosys") -> Path:
+                  yosys: str = "yosys", *, check: bool = False, unmap_enable: bool = False) -> Path:
     """Verilog を Yosys で読み、flatten した粗粒度ネットリストを JSON に書く。
 
     techmap はしない（FF を語単位のまま残し、領域分割で扱いやすくするため）。
@@ -166,9 +166,11 @@ def synth_to_json(sources: Iterable[str | Path], top: str, out_json: str | Path,
         raise FileNotFoundError(f"{yosys} が見つからない")
     out = Path(out_json)
     out.parent.mkdir(parents=True, exist_ok=True)
-    reads = "; ".join(f"read_verilog -sv {Path(s).resolve()}" for s in sources)
+    reads = "; ".join(f'read_verilog -sv "{Path(s).resolve()}"' for s in sources)
+    validate = "check -assert; " if check else ""
+    unmap = "dffunmap -ce-only; " if unmap_enable else ""
     script = (f"{reads}; hierarchy -check -top {top}; proc; flatten; opt; "
-              f"opt_clean; write_json {out.resolve()}")
+              f'{unmap}opt_clean; {validate}write_json "{out.resolve()}"')
     subprocess.run([exe, "-q", "-p", script], check=True,
                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     return out
@@ -182,8 +184,27 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("top")
     ap.add_argument("sources", nargs="+")
     ap.add_argument("--out", default="build/netlist.json")
+    ap.add_argument("--async-verilog", metavar="FILE", help="generate a click-controlled Verilog module")
+    ap.add_argument("--delays", type=int, nargs="+", help="buffer counts in pipeline order (forward, return in feedback mode)")
+    ap.add_argument("--feedback", action="store_true", help="generate a prepare/commit feedback bank")
+    ap.add_argument("--step-enable", metavar="PORT", help="schedule feedback transitions while this output is high")
     a = ap.parse_args(argv)
-    nl = load_json(synth_to_json(a.sources, a.top, a.out), a.top)
+    if a.step_enable:
+        a.feedback = True
+    if a.feedback and not a.async_verilog:
+        ap.error("--feedback requires --async-verilog")
+    if a.delays is not None and not a.async_verilog:
+        ap.error("--delays requires --async-verilog")
+    nl = load_json(synth_to_json(a.sources, a.top, a.out, check=bool(a.async_verilog),
+                                 unmap_enable=a.feedback), a.top)
+    if a.async_verilog:
+        from .pipeline import generate_pipeline
+        try:
+            regions = generate_pipeline(a.out, a.top, a.async_verilog, a.delays, feedback=a.feedback, enable_port=a.step_enable)
+        except ValueError as exc:
+            ap.error(str(exc))
+        for i, group in enumerate(regions, 1):
+            print(f"R{i}: " + ", ".join(ff.name for ff in group))
     for ff in nl.flip_flops():
         print(f"FF {ff.name:12s} {ff.type:8s} width={ff.width}")
     for src, dst in sorted(nl.ff_edges()):

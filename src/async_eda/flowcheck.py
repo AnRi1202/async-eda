@@ -58,15 +58,17 @@ def compare(sync: Mapping[str, list[str]], asyn: Mapping[str, list[str]],
 def run_iverilog(sources: Iterable[str | Path], out_dir: str | Path, tag: str,
                  defines: Iterable[str] = (), params: Mapping[str, object] | None = None,
                  top: str | None = None, flags: Iterable[str] = (),
-                 plusargs: Iterable[str] = ()) -> Path:
+                 plusargs: Iterable[str] = (), tool_dir: Path | None = None,
+                 transcript: Path | None = None) -> Path:
     """iverilog でコンパイルして vvp で走らせ、+log= に書かれた記録のパスを返す。"""
-    for exe in ("iverilog", "vvp"):
+    compiler, runtime = [str(tool_dir / exe) if tool_dir else exe for exe in ("iverilog", "vvp")]
+    for exe in (compiler, runtime):
         if shutil.which(exe) is None:
             raise FileNotFoundError(f"{exe} が見つからない")
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     vvp, log = out / f"{tag}.vvp", out / f"{tag}.log"
-    cmd = ["iverilog", "-g2012", *flags, "-o", str(vvp)]
+    cmd = [compiler, "-g2012", *flags, "-o", str(vvp)]
     cmd += [f"-D{d}" for d in defines]
     if params:
         if top is None:
@@ -76,8 +78,11 @@ def run_iverilog(sources: Iterable[str | Path], out_dir: str | Path, tag: str,
         cmd += ["-s", top]
     cmd += [str(Path(s).resolve()) for s in sources]
     subprocess.run(cmd, check=True, capture_output=True, text=True)
-    subprocess.run(["vvp", "-n", str(vvp), f"+log={log.resolve()}", *plusargs], check=True,
-                   capture_output=True, text=True, cwd=out)
+    result = subprocess.run([runtime, "-n", str(vvp.resolve()), f"+log={log.resolve()}", *plusargs],
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, cwd=out)
+    if transcript:
+        transcript.write_text(result.stdout)
+    result.check_returncode()
     return log
 
 
@@ -90,7 +95,7 @@ def run_iverilog(sources: Iterable[str | Path], out_dir: str | Path, tag: str,
 _SAFE = re.compile(r"[^A-Za-z0-9_]")
 
 
-def _safe(name: str) -> str:
+def iverilog_name(name: str) -> str:
     return _SAFE.sub("_", name)
 
 
@@ -98,13 +103,24 @@ def sanitize_for_iverilog(netlist: str | Path, sdf: str | Path, out_dir: str | P
     """エスケープ識別子を _ 区切りの名前にしたネットリストと SDF を out_dir に書く。"""
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
-    v = re.sub(r"\\(\S+)\s", lambda m: _safe(m.group(1)) + " ", Path(netlist).read_text())
+    v = re.sub(r"\\(\S+)\s", lambda m: iverilog_name(m.group(1)) + " ", Path(netlist).read_text())
 
     def inst(m: re.Match) -> str:
         raw = re.sub(r"\\(.)", r"\1", m.group(1))  # SDF のエスケープを外す
-        return f"(INSTANCE {_safe(raw)})"
+        return f"(INSTANCE {iverilog_name(raw)})"
+
+    def pin(name: str) -> str:
+        instance, sep, terminal = name.rpartition("/")
+        if not sep:
+            return name
+        return iverilog_name(re.sub(r"\\(.)", r"\1", instance)) + sep + terminal
 
     s = re.sub(r"\(INSTANCE ([^)]+)\)", inst, Path(sdf).read_text())
+    s = re.sub(r"(\(INTERCONNECT )(\S+) (\S+)",
+               lambda m: m[1] + pin(m[2]) + " " + pin(m[3]), s)
+    # OpenSTA omits the typ field of these informational headers even in a single corner.
+    s = re.sub(r"(\((?:VOLTAGE|TEMPERATURE|PROCESS) )([0-9.-]+)::\2\)",
+               r"\1\2:\2:\2)", s)
     nv, ns = out / Path(netlist).name, out / Path(sdf).name
     nv.write_text(v)
     ns.write_text(s)
@@ -139,7 +155,9 @@ def add_specify_from_sdf(models: str | Path, sdf: str | Path, out: str | Path) -
         outs = re.findall(r"^\s*output\s+(\w+)\s*;", body, flags=re.M)
         for o in outs:
             body = re.sub(rf"\.{o}\(\s*{o}\s*\)", f".{o}({o}__i)", body)
-        glue = "".join(f"    wire {o}__i;\n    buf ({o}, {o}__i);\n" for o in outs)
+        wires = "".join(f"    wire {o}__i;\n" for o in outs)
+        body = body.replace(");", ");\n" + wires, 1)
+        glue = "".join(f"    buf ({o}, {o}__i);\n" for o in outs)
         spec = "".join(f"        ({i} *> {o}) = 0;\n" for i, o in sorted(paths[name]))
         return f"module {name} {body}{glue}    specify\n{spec}    endspecify\nendmodule"
 
