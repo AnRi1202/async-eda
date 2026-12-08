@@ -35,6 +35,7 @@ def convert(source, top, mode, delays, enable, work):
     feedback = mode != "pipeline"
     netlist = synth_to_json([source], top, work / "sync.json", check=True, unmap_enable=feedback)
     original = load_json(netlist, top)
+    input_registers = {ff.name: ff for ff in original.flip_flops()}
     rtl = work / f"{top}_async.v"
     regions = generate_pipeline(netlist, top, rtl, delays, feedback=feedback, enable_port=enable)
     stages = []
@@ -44,7 +45,8 @@ def convert(source, top, mode, delays, enable, work):
             if feedback and index == 1:
                 inputs = [regions[0][n].name]
             else:
-                inputs = sorted(original.sources_of(ff.d))
+                state = regions[1][n].name if feedback else ff.name
+                inputs = sorted(original.sources_of(input_registers[state].d))
             registers.append(dict(name=ff.name, bits=ff.width, inputs=inputs))
         stages.append(registers)
     links = len(stages) if feedback else len(stages) - 1

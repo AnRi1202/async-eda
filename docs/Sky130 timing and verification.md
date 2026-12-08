@@ -18,6 +18,8 @@ Check that `$SKY130_MODELS` contains `sky130_fd_sc_hd.v` and `primitives.v`. Thi
 
 The flow prints the run directory under `build/sky130hd/pipe3/generated_*/`. Each numbered subdirectory is one routed iteration. It starts with one buffer per link, sizes the delay based on extracted paths, and checks the new route. The default required bundling margin is 20%. Use `--margin 0.25` to request 25% and `--max-routes` to bound the number of routing attempts. The same entry point accepts `fifo4`, `pipe4`, `gcd4` and `gcd_transaction`.
 
+For a reference run at TT, 25 °C and 1.80 V, `pipe3` started at a minimum bundling margin of −26.6%. The second route used six buffers on the first link and one on the second. Its minimum margin was +40.4%, with worst max/min slacks of +0.089/+0.126 ns. Each of the three final SDF simulations applied 311 interconnect delays and matched 67 output transactions. The workbench’s 12/4 buffer preset reproduces the behavioral reference example.
+
 | File relative to the run directory | What it tells you |
 | --- | --- |
 | `iterations.tsv` | Buffer counts, data budgets, worst max/min slack and minimum bundling margin for each iteration. |

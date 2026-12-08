@@ -14,6 +14,7 @@ function regionName(i) {
 }
 function library() {
   const designs = custom ? [...examples, custom] : examples;
+  const restoreFocus = $("library").contains(document.activeElement);
   $("library").replaceChildren(...designs.map(design => {
     const button = elem("button", undefined, "design");
     button.type = "button";
@@ -24,6 +25,7 @@ function library() {
     button.onclick = () => openDesign(design);
     return button;
   }));
+  if (restoreFocus) $("library").querySelector("[aria-current=true]").focus({preventScroll:true});
 }
 function drawMap() {
   const feedback = current.mode !== "pipeline";
@@ -103,7 +105,10 @@ function showView(next) {
                 elem("small", stage.reduce((sum, r) => sum + r.bits, 0) + " bits of storage"));
     panel.append(table(["Register", "Width", "Receives data from"], stage.map(r =>
       [r.name, r.bits + (r.bits === 1 ? " bit" : " bits"), r.inputs.join(", ") || "Constant"])));
-    panel.append(elem("p", "Select a region in the map to inspect its registers. Input ports are prefixed with in:.", "note"));
+    const hint = current.mode !== "pipeline" && selected === 0
+      ? "Prepare lists the next-state dependencies from the original RTL. Select Commit to see where each prepared value is stored."
+      : "Select a region in the map to inspect its registers. Input ports are prefixed with in:.";
+    panel.append(elem("p", hint, "note"));
   } else if (view === "trace") {
     const trace = current.trace;
     head.append(elem("h3", "Output transaction comparison"), elem("small", "Icarus Verilog · RTL"));
