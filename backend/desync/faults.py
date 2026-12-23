@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import re
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -19,19 +18,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "src"), str(Path(__file__).resolve().parent)]
 from async_eda.desync import Network                          # noqa: E402
-from flow import PLATFORMS, measure, signoff                  # noqa: E402
+from flow import PLATFORMS, line_delays, measure, signoff                  # noqa: E402
 from gatesim import simulate                                  # noqa: E402
-
-
-def line_delays(net: Network, sdf: str) -> list[float]:
-    """Cell delay of the line in front of every comparator (mean of both edges)."""
-    segment: dict[tuple[str, int], float] = {}
-    for src, k, body in re.findall(r"\(INSTANCE u_dly_(\w+?)_(\d+)\\?\.stage.*?\)(.*?)\n \)\n", sdf, re.S):
-        values = [float(v) for v in re.findall(r":([\d.]+):", body)]
-        segment[src, int(k)] = segment.get((src, int(k)), 0.0) + sum(values) / len(values)
-    taps = {s: sorted({t.buffers for t in net.terms if t.src == s} - {0}) for s in {t.src for t in net.terms}}
-    return [sum(segment[str(t.src), k] for k in range(taps[t.src].index(t.buffers) + 1)) if t.buffers else 0.0
-            for t in net.terms]
 
 
 def predict(net: Network, m: dict, lines: list[float], factor: float) -> float:

@@ -18,6 +18,8 @@ reach a target cycle time.
 
 from __future__ import annotations
 
+import math
+import random
 from collections import defaultdict
 
 from .desync import SINK
@@ -27,24 +29,30 @@ from .regions import IN, OUT, Design
 Need = dict[tuple, float]                # dependency -> required separation, margin included
 
 
-def dependency_graph(need: Need, ack: float) -> list[Edge]:
+def dependency_graph(need: Need, ack: float, env: tuple[float, float] = (0.0, 0.0), *, join: bool = False) -> list[Edge]:
+    """``env``: response times of the environment at the input and at the output.
+
+    ``join`` adds the controller that collects several input acknowledges. A minimised network may
+    do without it, so it is no part of the bound, but the directly sized network has it.
+    """
     edges = []
+    join = join and ((IN, OUT) in need or sum(i == IN for i, _ in need) > 1)
     for (i, j), d in need.items():
         d = max(d, ack)
         if i == IN:
             edges.append(Edge(IN, SINK if j == OUT else j, 0, d))
-            edges.append(Edge(j, IN, 1, ack if j == OUT else 0.0))    # hs_ack_o may be the phase of j itself
+            edges.append(Edge(j, IN, 1, env[0] + (ack if j == OUT or join else 0.0)))
         elif j == OUT:
             edges += [Edge(i, SINK, 1, d), Edge(OUT, i, 0, ack)]
         else:
             edges.append(Edge(i, j, 1, d))
             if i != j:
                 edges.append(Edge(j, i, 0, ack))
-    return edges + [Edge(SINK, OUT, 0), Edge(OUT, SINK, 1, ack)]
+    return edges + [Edge(SINK, OUT, 0, env[1]), Edge(OUT, SINK, 1, ack)]
 
 
-def cycle_bound(need: Need, ack: float) -> tuple[float, list[Edge]]:
-    return cycle_time(dependency_graph(need, ack))
+def cycle_bound(need: Need, ack: float, env: tuple[float, float] = (0.0, 0.0)) -> tuple[float, list[Edge]]:
+    return cycle_time(dependency_graph(need, ack, env))
 
 
 def coarsen(need: Need, where: dict) -> Need:
@@ -69,27 +77,46 @@ def _contract(need: Need, a, b) -> dict:
     return {v: min(comp) for v in comp}
 
 
-def merge_for_cycle(design: Design, groups: list[list[str]], need: Need, ack: float,
-                    target: float) -> tuple[list[list[str]], list[tuple[int, float]]]:
-    """Merge regions on critical cycles until the bound reaches ``target``.
+def merge_for_cycle(design: Design, groups: list[list[str]], need: Need, ack: float, target: float,
+                    env: tuple[float, float] = (0.0, 0.0), *, tries: int = 16, seed: int = 1,
+                    ) -> tuple[list[list[str]], list[tuple[int, float]]]:
+    """Merge regions on critical cycles until the direct network reaches the cycle time ``target``.
 
-    Returns the regions in topological order and the trace [(regions, bound), ...].
+    A merge can lengthen another cycle, so the descent is repeated with perturbed choices and the
+    result with the most regions is kept. Returns the regions in topological order and the trace
+    [(regions, cycle), ...] of the chosen descent.
     """
+    rng, best = random.Random(seed), None
+    for k in range(tries):
+        noise = (lambda: 1.0) if k == 0 else (lambda: 1 + rng.random() * 0.2)
+        parts, trace = _descend(design, groups, need, ack, target, env, noise)
+        rank = (max(0.0, trace[-1][1] - target - 1e-9), -len(parts), trace[-1][1])
+        if best is None or rank < best[0]:
+            best = (rank, parts, trace)
+        if len(trace) == 1:
+            break
+    return best[1], best[2]
+
+
+def _descend(design, groups, need, ack, target, env, noise):
     member = {i: list(g) for i, g in enumerate(groups)}
-    size = lambda g: sum(design.registers[r].width for r in g)
-    bound, critical = cycle_bound(need, ack)
+    size = {i: sum(design.registers[r].width for r in g) for i, g in member.items()}
+    bound, critical = cycle_time(dependency_graph(need, ack, env, join=True))
     trace = [(len(member), bound)]
     while bound > target + 1e-9:
         pairs = {(e.dst, e.src) for e in critical if e.tokens == 0 and e.src in member and e.dst in member}
         # A cycle through the environment can only shrink by merging the regions it visits.
         visited = [n for e in critical for n in (e.src, e.dst) if n in member]
         pairs = pairs or {(a, b) for a in visited for b in visited if a < b}
+        if not pairs:                             # only merging the input readers removes their join
+            readers = {j for i, j in need if i == IN and j != OUT}
+            pairs = {(a, b) for a in readers & set(visited) for b in readers if a != b}
         best = None
         for a, b in sorted(pairs):
-            where = _contract(need, a, b)
+            where, scale = _contract(need, a, b), noise()
             coarse = coarsen(need, where)
-            value, cycle = cycle_bound(coarse, ack)
-            rank = (value, len(where), sum(size(member[v]) for v in where))
+            value, cycle = cycle_time(dependency_graph(coarse, ack, env, join=True), stop=best[0][0] / scale if best else math.inf)
+            rank = (value * scale, len(where), sum(size[v] for v in where))
             if best is None or rank < best[0]:
                 best = (rank, where, coarse, value, cycle)
         if best is None:
@@ -99,6 +126,7 @@ def merge_for_cycle(design: Design, groups: list[list[str]], need: Need, ack: fl
         for v in where:
             if v != root:
                 member[root] += member.pop(v)
+                size[root] += size.pop(v)
         trace.append((len(member), bound))
     succ = defaultdict(set)
     for i, j in need:

@@ -44,13 +44,13 @@ class Network:
         users = [d for s, d in self.deps if s == IN]
         return users[0] if users else None
 
-    def edges(self, delay=lambda term: 0.0, env=0.0) -> list[Edge]:
+    def edges(self, delay=lambda term: 0.0, env=(0.0, 0.0)) -> list[Edge]:
         """Marked graph of the comparators, closed by the environment."""
         out = [Edge(t.src, t.dst, t.tokens, delay(t)) for t in self.terms]
         if self.ack_source is not None:
-            out.append(Edge(self.ack_source, IN, 1, env))
+            out.append(Edge(self.ack_source, IN, 1, env[0]))
         if SINK in self.nodes:
-            out.append(Edge(SINK, OUT, 0, env))
+            out.append(Edge(SINK, OUT, 0, env[1]))
         return out
 
     def gated(self, node) -> bool:

@@ -161,38 +161,62 @@ def longest(edges: Iterable[Edge], src: Node, tokens: int = 1) -> dict[Node, lis
     return out
 
 
-def cycle_time(edges: Iterable[Edge]) -> tuple[float, list[Edge]]:
-    """Maximum cycle ratio (delay per token) and one critical cycle."""
-    edges = list(edges)
-    nodes = list({n: None for e in edges for n in (e.src, e.dst)})
+def cycle_time(edges: Iterable[Edge], stop: float = float("inf")) -> tuple[float, list[Edge]]:
+    """Maximum cycle ratio (delay per token) and one critical cycle.
 
-    def positive_cycle(ratio: float) -> list[Edge] | None:
-        dist = {n: 0.0 for n in nodes}
-        via: dict[Node, Edge] = {}
-        for _ in range(len(nodes) + 1):
-            last = None
-            for e in edges:
-                d = dist[e.src] + e.delay - ratio * e.tokens
-                if d > dist[e.dst] + 1e-9:
-                    dist[e.dst], via[e.dst], last = d, e, e.dst
-            if last is None:
-                return None
-        for _ in nodes:                       # step back onto the cycle itself
-            last = via[last].src
-        cycle, v = [], last
-        while True:
-            cycle.append(via[v])
-            v = via[v].src
-            if v == last:
-                return cycle[::-1]
+    Gives up as soon as some cycle has a ratio above ``stop`` and returns that cycle.
+    """
+    edges = list(edges)
+    number: dict[Node, int] = {}
+    for e in edges:
+        number.setdefault(e.src, len(number))
+        number.setdefault(e.dst, len(number))
+    n = len(number)
+    flat = [(number[e.src], number[e.dst], e.delay, e.tokens, e) for e in edges]
+
+    def parent_cycle(via: list) -> list[Edge] | None:
+        """A cycle of the predecessor graph has positive weight, so there is no need to wait n rounds."""
+        color = [0] * n
+        for root in range(n):
+            v = root
+            while via[v] is not None and color[v] == 0:
+                color[v] = root + 1
+                v = via[v][0]
+            if via[v] is not None and color[v] == root + 1:
+                cycle, w = [], v
+                while True:
+                    cycle.append(via[w][4])
+                    w = via[w][0]
+                    if w == v:
+                        return cycle[::-1]
+            if color[v] == 0:
+                color[v] = root + 1
+        return None
 
     ratio, critical = 0.0, []
-    while (cycle := positive_cycle(ratio)) is not None:
+    while True:
+        weighted = [(a, b, d - ratio * t, x) for x in flat for a, b, d, t, _ in (x,)]
+        dist, via = [0.0] * n, [None] * n
+        cycle = None
+        for _ in range(n + 1):
+            changed = False
+            for a, b, w, x in weighted:
+                d = dist[a] + w
+                if d > dist[b] + 1e-9:
+                    dist[b], via[b], changed = d, x, True
+            if not changed:
+                return ratio, critical
+            cycle = parent_cycle(via)
+            if cycle is not None:
+                break
+        if cycle is None:
+            raise RuntimeError("cycle ratio: no convergence")
         tokens = sum(e.tokens for e in cycle)
         if tokens == 0:
             raise ValueError("token-free cycle: the network deadlocks")
         better = sum(e.delay for e in cycle) / tokens
         if better <= ratio + 1e-9:
-            break
+            return ratio, critical
         ratio, critical = better, cycle
-    return ratio, critical
+        if ratio > stop:
+            return ratio, critical

@@ -36,6 +36,7 @@ class Timing:
     default_data: float = 2.0
     data: dict[tuple, float] = field(default_factory=dict)      # (i, j) -> required separation
     arcs: dict[tuple, float] = field(default_factory=dict)      # (src, dst, tokens) -> min without buffers
+    env: tuple[float, float] = (0.0, 0.0)    # response of the environment (cycle time only, never relied upon)
 
     def required(self, dep: tuple) -> float:
         return self.data.get(dep, self.default_data)
@@ -299,4 +300,4 @@ def predicted_cycle(net: Network, timing: Timing, slowdown: float = 1.0) -> floa
     fanin = defaultdict(int)
     for t in net.terms:
         fanin[t.dst] += 1
-    return cycle_time(net.edges(lambda t: timing.arc(t, fanin[t.dst]) * slowdown))[0]
+    return cycle_time(net.edges(lambda t: timing.arc(t, fanin[t.dst]) * slowdown, timing.env))[0]

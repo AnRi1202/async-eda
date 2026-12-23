@@ -225,6 +225,7 @@ def measure(plat: Platform, net: Network, module: dict, period: float, results: 
         k, v = line.split("\t")
         m["summary"][k] = float(v)
     m["fire"] = {n: fire[str(n)] for n in net.nodes}
+    m["lines"] = line_delays(net, (out / "cut.sdf").read_text())
     return m
 
 
@@ -268,19 +269,40 @@ def signoff(net: Network, m: dict) -> dict:
                 pulse=min(p[0] + m["fire"][n][0] for n, p in m["own"].items()), cycle=cycle_time(graph(net, m, 1))[0])
 
 
+def line_delays(net: Network, sdf: str) -> list[float]:
+    """Cell delay of the line in front of every comparator (the faster edge)."""
+    segment: dict[tuple[str, int], float] = {}
+    for src, k, body in re.findall(r"\(INSTANCE u_dly_(\w+?)_(\d+)\\?\.(?:stage|balance).*?\)(.*?)\n \)\n", sdf, re.S):
+        values = [float(v) for v in re.findall(r":([\d.]+):", body)]
+        segment[src, int(k)] = segment.get((src, int(k)), 0.0) + min(values)
+    taps = {s: sorted({t.buffers for t in net.terms if t.src == s} - {0}) for s in {t.src for t in net.terms}}
+    return [sum(segment[str(t.src), k] for k in range(taps[t.src].index(t.buffers) + 1)) if t.buffers else 0.0
+            for t in net.terms]
+
+
 def to_timing(plat: Platform, net: Network, m: dict, old: Timing) -> Timing:
-    """Feed measured arcs back; the buffer delay is the observed average."""
+    """Feed measured arcs back, split into the delay line and the fixed rest."""
     t = Timing(unit=old.unit, base=old.base, ack=old.ack, level=old.level, default_data=0.05)
-    long = [(p[0], x.buffers) for x, p in zip(net.terms, m["term"]) if x.buffers * old.unit > 0.9]
-    if long:
-        t.unit = min((v - old.base) / n for v, n in long)
-        t.unit = max(0.6 * old.unit, min(1.5 * old.unit, t.unit))
-    for x, p in zip(net.terms, m["term"]):
-        t.arcs[x.src, x.dst, x.tokens] = max(0.0, p[0] - t.unit * x.buffers)
+    t.env = latency(net, m)[1]
+    used = [(d, x.buffers) for d, x in zip(m["lines"], net.terms) if x.buffers >= 6]
+    if used:
+        t.unit = sum(d for d, _ in used) / sum(n for _, n in used)
+    for x, p, line in zip(net.terms, m["term"], m["lines"]):
+        t.arcs[x.src, x.dst, x.tokens] = max(0.0, p[0] - line)
     for d, v in m["required"].items():
         if v is not None:
             t.data[d] = v
     return t
+
+
+def latency(net: Network, m: dict) -> tuple[float, tuple[float, float]]:
+    """Median latency of an undelayed controller-to-controller arc, and the response of the environment.
+
+    The median, because a controller of the unreduced network may have a deep AND tree that merging removes.
+    """
+    acks = sorted(p[0] for t, p in zip(net.terms, m["term"]) if t.src not in (IN, OUT) and not t.buffers and t.dst != JOIN)
+    side = lambda k: sum(m[k]) / 2 if k in m else 0.0
+    return (acks[len(acks) // 2] if acks else 0.0), (side("in"), side("out"))
 
 
 def run_async(a, bench, plat: Platform, work: Path, source: Path) -> dict:
@@ -314,12 +336,16 @@ def run_async(a, bench, plat: Platform, work: Path, source: Path) -> dict:
         # Measure the finest partition after synthesis, then merge only what limits the cycle time.
         finest = size_direct(full, timing, a.margin)
         d, res = build(finest, "finest", "synth")
-        seen = to_timing(plat, finest, measure(plat, finest, module, period, res, d / "sta", stage="synth"), timing)
+        mf = measure(plat, finest, module, period, res, d / "sta", stage="synth")
+        seen = to_timing(plat, finest, mf, timing)
         need = {k: seen.required(k) * (1 + a.margin) for k in full.deps}
-        ack = min(v for (_, _, tokens), v in seen.arcs.items() if tokens == 0)
-        alone = cycle_bound(coarsen(need, {i: 0 for i in range(len(groups))}), ack)[0]
-        groups, trace = merge_for_cycle(design, groups, need, ack, alone * (1 + a.slack))
-        trace = dict(single=alone, target=alone * (1 + a.slack), ack=ack, steps=trace)
+        ack, env = latency(finest, mf)
+        (work / "finest.json").write_text(json.dumps(dict(
+            groups=groups, required=[[*k, seen.required(k)] for k in full.deps], ack=ack, env=env, unit=seen.unit,
+            margin=a.margin)))
+        alone = cycle_bound(coarsen(need, {i: 0 for i in range(len(groups))}), ack, env)[0]
+        groups, trace = merge_for_cycle(design, groups, need, ack, alone * (1 + a.slack), env)
+        trace = dict(single=alone, target=alone * (1 + a.slack), ack=ack, env=env, steps=trace)
         print(f"{a.bench} {work.name}: {json.dumps(trace)}", flush=True)
         go, full = full.go_buffers, build_network(design, groups, bench.top)
         full.go_buffers = go
@@ -384,8 +410,8 @@ def run_async(a, bench, plat: Platform, work: Path, source: Path) -> dict:
         corners[name] = {k: sc[k] for k in ("margin", "hold", "hazard", "reset", "pulse", "cycle")}
     # What any correct network over this partition needs, with the delays of this layout.
     need = {k: v * (1 + a.margin) for k, v in m["required"].items() if v is not None and k in set(net.deps)}
-    acks = [p[0] for t, p in zip(net.terms, m["term"]) if t.tokens == 0]
-    return dict(history=history, trace=trace, bound=cycle_bound(need, min(acks, default=0.0))[0],
+    ack, env = latency(net, m)
+    return dict(history=history, trace=trace, bound=cycle_bound(need, ack, env)[0], ack=ack,
                 regions=len(net.groups), deps=len(net.deps), cost=cost(net),
                 direct_cost=cost(size_direct(full, timing, a.margin)), summary=m["summary"],
                 signoff={k: s[k] for k in ("margin", "hold", "hazard", "reset", "pulse", "cycle")},
