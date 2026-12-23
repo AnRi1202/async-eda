@@ -25,11 +25,12 @@ cells/sky130hd/  同じポートで sky130_fd_sc_hd のセルを直接置いた�
 backend/sky130hd/ ORFS（OpenROAD）で回す設定とスクリプト。flow.py が通しの入口
 backend/desync/  汎用エンジンの配置配線〜サインオフ（sky130hd / gf180）。flow.py が 1 設計、batch.py がまとめ実行、
                  lec.py 等価検証、gatesim.py SDF シミュと電力、faults.py 故障注入、explore.py 分割探索、report.py 集計
-benchmarks/      評価用 RTL と、最小化を SMT の下界と比べる optimality.py
+benchmarks/      評価用 RTL と、最小化を SMT の下界と比べる optimality.py、領域選択を全列挙と比べる partition_optimality.py
 tests/           unittest（pytest でも回る）。iverilog でのフロー等価シミュを含む
 examples/        入力 RTL の例と手書き参照設計。<名前>.v が同期版、<名前>_async.v が非同期版、
                  tb_<名前>.v が両方を回すテストベンチ（-DASYNC で非同期版）、<名前>_async.sdc が手書き SDC
-docs/            計画書・決定メモ。docs/paper が論文原稿（build.sh で build/paper/main.pdf）、docs/results が集計 TSV
+docs/            計画書・決定メモ。docs/paper が論文原稿（build.sh で build/paper/main.pdf）、docs/results が集計 TSV、
+                 docs/explainer が動く図つきの解説ページ（build.py で build/explainer/index.html）
 build/           生成物（Yosys JSON・シミュ・合成）。git 管理外
 ```
 
