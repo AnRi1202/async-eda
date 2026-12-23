@@ -103,6 +103,13 @@ class _Checker:
         return all(n in fed for n in self.net.nodes)
 
 
+def feasible(net: Network, timing: Timing, margin: float) -> bool:
+    """B1, B2 and one-bounded places."""
+    check = _Checker(net, timing, margin)
+    edges = check.edges()
+    return check.structure_ok() and check.timing_ok(edges) and check.order_ok(edges)
+
+
 def size_direct(net: Network, timing: Timing, margin: float) -> Network:
     """Conventional sizing: every dependency is covered by its own request line."""
     net = copy.deepcopy(net)
@@ -142,11 +149,15 @@ def minimize(net: Network, timing: Timing, margin: float, *, prune: bool = True,
                 net.terms.insert(at, t)
         if JOIN in net.nodes:
             mine = [t for t in net.terms if t.dst == JOIN]
-            # A join of one region is that region's own phase.
-            if len(mine) == 1 and mine[0].src not in (OUT,) and not any(t.src == JOIN for t in net.terms):
-                net.nodes.remove(JOIN)
-                net.terms.remove(mine[0])
-                net.ack_from = mine[0].src
+            # A join of one region is that region's own phase. Paths through the join get shorter.
+            if len(mine) == 1 and mine[0].src != OUT and not any(t.src == JOIN for t in net.terms):
+                alone = copy.deepcopy(net)
+                alone.nodes.remove(JOIN)
+                alone.terms = [t for t in alone.terms if t.dst != JOIN]
+                alone.ack_from = mine[0].src
+                fixed = [_trim(r, timing, margin) for r in _repairs(alone, timing, margin)] if borrow else (
+                    [alone] if feasible(alone, timing, margin) else [])
+                net = min([net, *fixed], key=objective)
     if borrow:
         _trim(net, timing, margin)
     return net

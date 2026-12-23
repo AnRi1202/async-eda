@@ -1,0 +1,108 @@
+"""Cycle-time lower bound of a register partition, and partitions chosen by it.
+
+Every correct control network contains, for each dependency i -> j between two
+regions, a path i -> j with at most one token that is at least as long as the
+required separation (B1), and a token-free path j -> i (B2).  A path that enters
+a controller costs at least one controller latency ``ack``.  Replace the edges
+of any cycle of the *dependency graph* below by those paths: the result is a
+closed walk of the network with no more tokens and no less delay.  The maximum
+cycle ratio of the dependency graph is therefore a lower bound on the cycle time
+of every correct network over the same partition, and the directly sized network
+meets it up to the rounding of its delay lines (and the latency of the input
+acknowledge join, if that is on the critical cycle).
+
+Merging i and j replaces the request/acknowledge pair by one self loop and saves
+the acknowledge ripple.  ``merge_for_cycle`` merges only where that is needed to
+reach a target cycle time.
+"""
+
+from __future__ import annotations
+
+from collections import defaultdict
+
+from .desync import SINK
+from .marked_graph import Edge, cycle_time, sccs
+from .regions import IN, OUT, Design
+
+Need = dict[tuple, float]                # dependency -> required separation, margin included
+
+
+def dependency_graph(need: Need, ack: float) -> list[Edge]:
+    edges = []
+    for (i, j), d in need.items():
+        d = max(d, ack)
+        if i == IN:
+            edges.append(Edge(IN, SINK if j == OUT else j, 0, d))
+            edges.append(Edge(j, IN, 1, ack if j == OUT else 0.0))    # hs_ack_o may be the phase of j itself
+        elif j == OUT:
+            edges += [Edge(i, SINK, 1, d), Edge(OUT, i, 0, ack)]
+        else:
+            edges.append(Edge(i, j, 1, d))
+            if i != j:
+                edges.append(Edge(j, i, 0, ack))
+    return edges + [Edge(SINK, OUT, 0), Edge(OUT, SINK, 1, ack)]
+
+
+def cycle_bound(need: Need, ack: float) -> tuple[float, list[Edge]]:
+    return cycle_time(dependency_graph(need, ack))
+
+
+def coarsen(need: Need, where: dict) -> Need:
+    out: Need = {}
+    for (i, j), d in need.items():
+        key = (where.get(i, i), where.get(j, j))
+        out[key] = max(out.get(key, 0.0), d)
+    return out
+
+
+def _contract(need: Need, a, b) -> dict:
+    """Merge a and b with everything that lies on a path between them."""
+    succ = defaultdict(set)
+    for i, j in need:
+        if IN != i != j != OUT:
+            succ[i].add(j)
+    succ[b].add(a)
+    if a not in succ[b] or b not in succ[a]:
+        succ[a].add(b)
+    comp = next(c for c in sccs(sorted({x for d in need for x in d if x not in (IN, OUT)}),
+                                lambda v: sorted(succ[v])) if a in c)
+    return {v: min(comp) for v in comp}
+
+
+def merge_for_cycle(design: Design, groups: list[list[str]], need: Need, ack: float,
+                    target: float) -> tuple[list[list[str]], list[tuple[int, float]]]:
+    """Merge regions on critical cycles until the bound reaches ``target``.
+
+    Returns the regions in topological order and the trace [(regions, bound), ...].
+    """
+    member = {i: list(g) for i, g in enumerate(groups)}
+    size = lambda g: sum(design.registers[r].width for r in g)
+    bound, critical = cycle_bound(need, ack)
+    trace = [(len(member), bound)]
+    while bound > target + 1e-9:
+        pairs = {(e.dst, e.src) for e in critical if e.tokens == 0 and e.src in member and e.dst in member}
+        # A cycle through the environment can only shrink by merging the regions it visits.
+        visited = [n for e in critical for n in (e.src, e.dst) if n in member]
+        pairs = pairs or {(a, b) for a in visited for b in visited if a < b}
+        best = None
+        for a, b in sorted(pairs):
+            where = _contract(need, a, b)
+            coarse = coarsen(need, where)
+            value, cycle = cycle_bound(coarse, ack)
+            rank = (value, len(where), sum(size(member[v]) for v in where))
+            if best is None or rank < best[0]:
+                best = (rank, where, coarse, value, cycle)
+        if best is None:
+            break                                 # a self loop or the environment sets the pace
+        _, where, need, bound, critical = best
+        root = min(where)
+        for v in where:
+            if v != root:
+                member[root] += member.pop(v)
+        trace.append((len(member), bound))
+    succ = defaultdict(set)
+    for i, j in need:
+        if i in member and j in member and i != j:
+            succ[i].add(j)
+    order = [c[0] for c in reversed(sccs(sorted(member), lambda v: sorted(succ[v])))]
+    return [member[v] for v in order], trace

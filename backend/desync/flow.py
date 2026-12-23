@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "src"), str(Path(__file__).resolve().parent)]
 from async_eda.certify import certify                                     # noqa: E402
 from async_eda.desync import JOIN, SINK, Network, build_network, emit     # noqa: E402
+from async_eda.granularity import coarsen, cycle_bound, merge_for_cycle # noqa: E402
 from async_eda.marked_graph import Edge, cycle_time, longest              # noqa: E402
 from async_eda.minimize import Timing, cost, minimize, objective, refine, separation, size_direct   # noqa: E402
 from async_eda.regions import IN, OUT, analyze, normalize, partition      # noqa: E402
@@ -286,7 +287,8 @@ def run_async(a, bench, plat: Platform, work: Path, source: Path) -> dict:
     module = json.loads(source.read_text())["modules"][bench.top + "_sync"]
     design = analyze(module)
     period = a.period or bench.period[plat.name]
-    full = build_network(design, partition(design, a.policy, a.regions), bench.top)
+    groups = partition(design, "scc" if a.policy == "timed" else a.policy, a.regions)
+    full = build_network(design, groups, bench.top)
     if a.plain_delay:
         plat = replace(plat, unit=PLAIN_UNIT[plat.name])
     full.go_buffers = math.ceil(3.0 / plat.unit)
@@ -294,7 +296,7 @@ def run_async(a, bench, plat: Platform, work: Path, source: Path) -> dict:
     nick = f"{a.bench}_{work.name}"
     shape = (lambda t: size_direct(full, t, a.margin)) if a.mode == "direct" else (
         lambda t: refine(minimize(full, t, a.margin), full, t, a.margin))
-    timing = Timing(unit=plat.unit, base=plat.base, default_data=0.6 * period)
+    timing, trace = Timing(unit=plat.unit, base=plat.base, default_data=0.6 * period), None
     top = bench.top + "_async"
 
     def build(net: Network, tag: str, stage: str) -> tuple[Path, Path]:
@@ -308,6 +310,19 @@ def run_async(a, bench, plat: Platform, work: Path, source: Path) -> dict:
         return d, orfs(plat, top, nick, tag, [*cells, rtl], d / "place.sdc", a.util or bench.util, stage, d / "orfs.log", a.threads)
 
     history = []
+    if a.policy == "timed":
+        # Measure the finest partition after synthesis, then merge only what limits the cycle time.
+        finest = size_direct(full, timing, a.margin)
+        d, res = build(finest, "finest", "synth")
+        seen = to_timing(plat, finest, measure(plat, finest, module, period, res, d / "sta", stage="synth"), timing)
+        need = {k: seen.required(k) * (1 + a.margin) for k in full.deps}
+        ack = min(v for (_, _, tokens), v in seen.arcs.items() if tokens == 0)
+        alone = cycle_bound(coarsen(need, {i: 0 for i in range(len(groups))}), ack)[0]
+        groups, trace = merge_for_cycle(design, groups, need, ack, alone * (1 + a.slack))
+        trace = dict(single=alone, target=alone * (1 + a.slack), ack=ack, steps=trace)
+        print(f"{a.bench} {work.name}: {json.dumps(trace)}", flush=True)
+        go, full = full.go_buffers, build_network(design, groups, bench.top)
+        full.go_buffers = go
     direct = size_direct(full, timing, a.margin)
     d, res = build(direct, "synth", "synth")
     timing = to_timing(plat, direct, measure(plat, direct, module, period, res, d / "sta", stage="synth"), timing)
@@ -367,7 +382,11 @@ def run_async(a, bench, plat: Platform, work: Path, source: Path) -> dict:
         mc = measure(plat, net, module, period * 3, res, d / f"sta_{name}", lib=lib, netlist=True)
         sc = signoff(net, mc)
         corners[name] = {k: sc[k] for k in ("margin", "hold", "hazard", "reset", "pulse", "cycle")}
-    return dict(history=history, regions=len(net.groups), deps=len(net.deps), cost=cost(net),
+    # What any correct network over this partition needs, with the delays of this layout.
+    need = {k: v * (1 + a.margin) for k, v in m["required"].items() if v is not None and k in set(net.deps)}
+    acks = [p[0] for t, p in zip(net.terms, m["term"]) if t.tokens == 0]
+    return dict(history=history, trace=trace, bound=cycle_bound(need, min(acks, default=0.0))[0],
+                regions=len(net.groups), deps=len(net.deps), cost=cost(net),
                 direct_cost=cost(size_direct(full, timing, a.margin)), summary=m["summary"],
                 signoff={k: s[k] for k in ("margin", "hold", "hazard", "reset", "pulse", "cycle")},
                 corners=corners, period=period, final=str(d.relative_to(ROOT)), results=str(res.relative_to(ROOT)))
@@ -410,6 +429,7 @@ def main() -> int:
     ap.add_argument("--margin", type=float, default=0.20)
     ap.add_argument("--hold-credit", type=float, default=0.3)
     ap.add_argument("--plain-delay", action="store_true", help="single-cell delay lines, no fine steps or balancing")
+    ap.add_argument("--slack", type=float, default=0.10, help="timed: allowed cycle time over the single region")
     ap.add_argument("--stop", default="finish", choices=("cts", "finish"),
                     help="cts: close on placement parasitics only (design-space sweeps)")
     ap.add_argument("--period", type=float)
@@ -420,7 +440,7 @@ def main() -> int:
     fetch()
     bench, plat = benches()[a.bench], PLATFORMS[a.platform]
     base = ROOT / "build/desync" / plat.name / a.bench
-    tag = "sync" if a.sync else f"{a.policy}{a.regions or ''}_{a.mode}" + ("_plain" if a.plain_delay else "") + ("_cts" if a.stop == "cts" else "")
+    tag = "sync" if a.sync else f"{a.policy}{a.regions or ''}{round(100 * a.slack) if a.policy == "timed" and a.slack != 0.1 else ""}_{a.mode}" + ("_plain" if a.plain_delay else "") + ("_cts" if a.stop == "cts" else "")
     work = base / tag
     begin = time.time()
     source = normalize(bench.files, bench.top, base / tag / "rtl", **bench.options)

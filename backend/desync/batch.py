@@ -18,12 +18,13 @@ from designs import benches                                                    #
 
 VARIANTS = {
     "sync": [("sync", ["--sync"])],
-    "main": [("level_min", ["--policy", "level"]), ("single_min", ["--policy", "single"]),
-             ("scc_min", ["--policy", "scc"])],
+    "main": [("single_min", ["--policy", "single"]), ("timed_min", ["--policy", "timed"]),
+             ("level_min", ["--policy", "level"]), ("scc_min", ["--policy", "scc"])],
     "ablation": [("level_direct", ["--policy", "level", "--mode", "direct"]),
                  ("scc_direct", ["--policy", "scc", "--mode", "direct"])],
     "dse": [(f"greedy{k}_min_cts", ["--policy", "greedy", "--regions", str(k), "--stop", "cts"]) for k in (2, 3, 4, 6, 9, 14, 24)]
-           + [(f"{p}_min_cts", ["--policy", p, "--stop", "cts"]) for p in ("single", "level", "scc")],
+           + [(f"{p}_min_cts", ["--policy", p, "--stop", "cts"]) for p in ("single", "level", "scc")]
+           + [(f"timed{x if x != 10 else str()}_min_cts", ["--policy", "timed", "--slack", str(x / 100), "--stop", "cts"]) for x in (3, 10, 25, 50)],
     "plain": [("level_min_plain_cts", ["--policy", "level", "--plain-delay", "--stop", "cts"])],
 }
 ONE_SCC = {"gcd", "riscv32i"}                 # every policy yields the same single region
@@ -47,6 +48,7 @@ def main() -> int:
     ap.add_argument("--set", default="sync", choices=(*VARIANTS, "sim"))
     ap.add_argument("--jobs", type=int, default=3)
     ap.add_argument("--threads", type=int, default=1)
+    ap.add_argument("--only", nargs="*", help="restrict to these variants")
     ap.add_argument("--corners", nargs="*", default=["typ"])
     a = ap.parse_args()
     base = ROOT / "build/desync" / a.platform
@@ -59,7 +61,9 @@ def main() -> int:
                                  r.parent / f"sim_{c}.json", r.parent / f"sim_{c}.log"))
             continue
         for tag, extra in VARIANTS[a.set]:
-            if b in ONE_SCC and tag not in ("sync", "level_min", "level_direct"):
+            if a.only and tag not in a.only:
+                continue
+            if b in ONE_SCC and not tag.startswith(("sync", "single", "level_direct")):
                 continue
             jobs.append((f"{b}/{tag}", ["backend/desync/flow.py", b, "--platform", a.platform, "--threads", str(a.threads), *extra],
                          base / b / tag / "result.json", base / b / f"{tag}.log"))
