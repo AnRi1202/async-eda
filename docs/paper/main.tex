@@ -4,6 +4,7 @@
 \newtheorem{theorem}{Theorem}
 \newtheorem{lemma}{Lemma}
 \input{numbers}
+\newcommand{\maybegraphics}[2][]{\IfFileExists{#2.pdf}{\includegraphics[#1]{#2}}{\fbox{missing: \texttt{\detokenize{#2}}}}}
 \begin{document}
 \title{Timing-Driven Desynchronisation of Synchronous RTL\\with Certified Click Control and an Open Sign-Off Flow}
 \author{\IEEEauthorblockN{Draft --- authors omitted}}

@@ -1,0 +1,86 @@
+\section{Evaluation}\label{sec:eval}
+\subsection{Setup}
+Table~\ref{tab:designs} lists the \Designs{} designs. Seven come from the OpenROAD flow scripts
+(gcd, spi, uart, the quantiser of a JPEG encoder, a systolic array reduced to $4\times4$, a RISC-V core with a
+register file, and AES); a pipeline, a transposed FIR filter, a CORDIC and a floating-point adder were
+written for this work. The
+number of strongly connected components shows how far each design can be split at all: gcd and the
+processor are one component, because their state feeds back through the control unit within one
+cycle.
+
+All runs use OpenROAD flow scripts 26Q4 with the libraries sky130hd (typical corner) and gf180mcu
+9-track 5\,V (slow, typical, fast). Synchronous references and asynchronous versions share the normalised RTL,
+the utilisation and the period target. The bundling margin is 20\,\%. The cycle time of a synchronous
+design is the minimum period after routing with a propagated clock and without any clock
+uncertainty; that of an asynchronous one is the maximum cycle ratio with an environment that
+answers immediately.
+
+\begin{table}[t]\centering\caption{Designs}\label{tab:designs}\small
+\input{tables/designs}\end{table}
+
+\subsection{Correctness}
+\begin{itemize}
+\item \textit{Certificate.} On random networks of up to four regions the certificate was compared with an exhaustive
+exploration of the untimed state space. All 1842 mutants that can deadlock or lose a token were
+rejected. Of 434 harmless ones 37 were rejected too: the conditions are sufficient, not necessary.
+\item \textit{RTL.} Every design was converted under four partition policies, with direct and with minimised
+control, and simulated under four environment timings: \RtlChecks{} networks, \RtlFails{} mismatches.
+\item \textit{Layout.} \Routed{} routed layouts were signed off, of which \RoutedAsync{} are asynchronous. The equivalence proof
+succeeded for \LecRuns{} netlists with \LecOpen{} left open. \SimRuns{} timed simulations matched the reference without a timing
+violation; \SimFails{} failed.
+\item \textit{Sensitivity.} We scaled all request lines of a routed netlist in steps of 5\,\% down to zero, predicted the first failure from
+the marked graph, and simulated each step (Fig.~\ref{fig:faults}). In \FaultPoints{} simulations of \FaultRuns{} layouts, \FaultEscapes{}
+failed at a scale that the sign-off considers safe.
+\end{itemize}
+The predicted cycle time differs from the simulated one by \CycleErrMean\,\% on average and by \CycleErrMax\,\% at most.
+
+\begin{figure}[t]\centering\maybegraphics[width=\columnwidth]{figures/faults}
+\caption{Scaling the request lines of routed designs. The simulation never fails above the
+limit that the sign-off predicts.}\label{fig:faults}\end{figure}
+
+\subsection{Regions and speed}
+Fig.~\ref{fig:granularity} shows the cycle time against the number of regions, computed with delays measured after synthesis.
+Grouping registers by pipeline level is a natural choice, but it is slow
+whenever values skip levels, since the acknowledges of the skipped regions add up. Merging by the
+fewest channels has the same problem. Algorithm~\ref{alg:merge} reaches the same speed with more regions, or a
+higher speed with the same number.
+
+\begin{figure*}[t]\centering\maybegraphics[width=\textwidth]{figures/granularity}
+\caption{Cycle time of the direct network against the number of regions, relative to one region.}\label{fig:granularity}\end{figure*}
+
+\subsection{Control cost}
+\begin{figure}[t]\centering\maybegraphics[width=0.95\columnwidth]{figures/optimality}
+\caption{Control area relative to a lower bound of the optimum, \OptCases{} random networks.}\label{fig:optimality}\end{figure}
+For \OptCases{} random networks we computed a lower bound of the minimum control area with an SMT solver by relaxing the line
+lengths to real numbers (Fig.~\ref{fig:optimality}). The direct network needs \OptDirectMean{} times this bound on average, greedy
+removal \OptGreedyMean{} and the local search \OptRefinedMean{} (at most \OptRefinedMax). On the designs, minimisation saves \ControlScc\,\% of the
+control area for the finest partition and \ControlLevel\,\% for pipeline levels (Table~\ref{tab:control}).
+
+\begin{table}[t]\centering\caption{Control before and after minimisation (sky130, measured delays)}\label{tab:control}\footnotesize
+\setlength{\tabcolsep}{3pt}\input{tables/control}\end{table}
+
+\subsection{Comparison with synchronous circuits}
+\begin{table*}[t]\centering\caption{Routed results, sky130hd, typical corner. Ratios are relative to the synchronous design.}\label{tab:sky}\footnotesize
+\setlength{\tabcolsep}{4pt}\input{tables/sky130}\end{table*}
+Table~\ref{tab:sky} compares routed designs at the typical corner, where a synchronous circuit does not pay for
+variation. With one region the asynchronous circuits need \SkySingleCycle{} times the cycle time, \SkySingleArea{} times the area
+and \SkySingleEnergy{} times the energy per token (geometric means). With timing-driven regions the factors are \SkyTimedCycle, \SkyTimedArea{} and
+\SkyTimedEnergy, with pipeline levels \SkyLevelCycle, \SkyLevelArea{} and \SkyLevelEnergy. The margin accounts for a factor of 1.2. The
+rest is the output handshake, which cannot overlap with the computation of an output, the acknowledge latency between regions, and
+data paths that are optimised less tightly.
+
+Splitting a design spreads its switching activity. The peak number of transitions in a window of 100\,ps
+is \SkySinglePeak{} times that of the synchronous circuit with one region, and \SkyTimedPeak{} and \SkyLevelPeak{} times with timing-driven regions
+and levels.
+
+\subsection{Corners}
+\begin{table}[t]\centering\caption{Routed results in three corners, gf180mcu}\label{tab:gf}\footnotesize
+\setlength{\tabcolsep}{3.5pt}\input{tables/gf180}\end{table}
+The picture changes when variation counts (Table~\ref{tab:gf}, Fig.~\ref{fig:corners}). A synchronous circuit without adaptive clocking runs at the
+slow-corner period on every die. The self-timed circuit follows its own corner. The delay
+lines were sized at the typical corner only; the margin of the worst dependency changes by \GfDriftMean{} percentage points on average, at most \GfDrift, between the
+corners. Relative to the slow-corner clock, circuits with one region take \GfSingleTT{} of the time on a typical die, \GfSingleFF{} on a fast one
+and \GfSingleSS{} on a slow one.
+
+\begin{figure}[t]\centering\maybegraphics[width=\columnwidth]{figures/corners}
+\caption{Cycle time with one region relative to the slow-corner clock of the synchronous design, gf180mcu.}\label{fig:corners}\end{figure}

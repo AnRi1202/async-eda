@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 780 380" font-family="'Hiragino Sans','Noto Sans JP','Noto Sans CJK JP',system-ui,sans-serif" font-size="13" fill="#191919">
+<rect width="780" height="380" fill="#ffffff"/>
+<defs><marker id="b" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0,0 L8,4 L0,8 z" fill="#257de0"/></marker><marker id="o" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0,0 L8,4 L0,8 z" fill="#d9591a"/></marker><marker id="g" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0,0 L8,4 L0,8 z" fill="#8a8a8a"/></marker><marker id="a" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0,0 L8,4 L0,8 z" fill="#008f73"/></marker></defs>
+<text x="24" y="28" font-size="15" fill="#191919" text-anchor="start" font-weight="600">Control of three regions; a value of A also skips B and feeds C</text>
+<rect x="70" y="210" width="120" height="50" rx="6" fill="#eef5fd" stroke="#257de0" stroke-width="1.4"/>
+<text x="130.0" y="240.0" font-size="14" fill="#191919" text-anchor="middle" font-weight="600">registers A</text>
+<rect x="70" y="90" width="120" height="44" rx="6" fill="#fff4ee" stroke="#d9591a" stroke-width="1.4"/>
+<text x="130.0" y="117.0" font-size="14" fill="#191919" text-anchor="middle" font-weight="600">click A</text>
+<path d="M130,134 V208" fill="none" stroke="#8a8a8a" stroke-width="1.8" marker-end="url(#g)"/>
+<rect x="330" y="210" width="120" height="50" rx="6" fill="#eef5fd" stroke="#257de0" stroke-width="1.4"/>
+<text x="390.0" y="240.0" font-size="14" fill="#191919" text-anchor="middle" font-weight="600">registers B</text>
+<rect x="330" y="90" width="120" height="44" rx="6" fill="#fff4ee" stroke="#d9591a" stroke-width="1.4"/>
+<text x="390.0" y="117.0" font-size="14" fill="#191919" text-anchor="middle" font-weight="600">click B</text>
+<path d="M390,134 V208" fill="none" stroke="#8a8a8a" stroke-width="1.8" marker-end="url(#g)"/>
+<rect x="590" y="210" width="120" height="50" rx="6" fill="#eef5fd" stroke="#257de0" stroke-width="1.4"/>
+<text x="650.0" y="240.0" font-size="14" fill="#191919" text-anchor="middle" font-weight="600">registers C</text>
+<rect x="590" y="90" width="120" height="44" rx="6" fill="#fff4ee" stroke="#d9591a" stroke-width="1.4"/>
+<text x="650.0" y="117.0" font-size="14" fill="#191919" text-anchor="middle" font-weight="600">click C</text>
+<path d="M650,134 V208" fill="none" stroke="#8a8a8a" stroke-width="1.8" marker-end="url(#g)"/>
+<text x="136" y="176" font-size="11" fill="#5c5c5c" text-anchor="start" font-weight="normal">capture</text>
+<ellipse cx="260" cy="235" rx="38" ry="17" fill="#f4f4f4" stroke="#8a8a8a"/><text x="260" y="239" font-size="11" fill="#5c5c5c" text-anchor="middle" font-weight="normal">logic</text>
+<path d="M190,235 H220" fill="none" stroke="#8a8a8a" stroke-width="1.8" marker-end="url(#g)"/>
+<path d="M298,235 H328" fill="none" stroke="#8a8a8a" stroke-width="1.8" marker-end="url(#g)"/>
+<rect x="232" y="94" width="56" height="18" rx="3" fill="#ffffff" stroke="#257de0"/><text x="260" y="107" font-size="10.5" fill="#5c5c5c" text-anchor="middle" font-weight="normal">delay</text>
+<path d="M190,103 H230" fill="none" stroke="#257de0" stroke-width="1.8" marker-end="url(#b)"/>
+<path d="M288,103 H328" fill="none" stroke="#257de0" stroke-width="1.8" marker-end="url(#b)"/>
+<path d="M330,124 H192" fill="none" stroke="#d9591a" stroke-width="1.8" stroke-dasharray="5 4" marker-end="url(#o)"/>
+<ellipse cx="520" cy="235" rx="38" ry="17" fill="#f4f4f4" stroke="#8a8a8a"/><text x="520" y="239" font-size="11" fill="#5c5c5c" text-anchor="middle" font-weight="normal">logic</text>
+<path d="M450,235 H480" fill="none" stroke="#8a8a8a" stroke-width="1.8" marker-end="url(#g)"/>
+<path d="M558,235 H588" fill="none" stroke="#8a8a8a" stroke-width="1.8" marker-end="url(#g)"/>
+<rect x="492" y="94" width="56" height="18" rx="3" fill="#ffffff" stroke="#257de0"/><text x="520" y="107" font-size="10.5" fill="#5c5c5c" text-anchor="middle" font-weight="normal">delay</text>
+<path d="M450,103 H490" fill="none" stroke="#257de0" stroke-width="1.8" marker-end="url(#b)"/>
+<path d="M548,103 H588" fill="none" stroke="#257de0" stroke-width="1.8" marker-end="url(#b)"/>
+<path d="M590,124 H452" fill="none" stroke="#d9591a" stroke-width="1.8" stroke-dasharray="5 4" marker-end="url(#o)"/>
+<path d="M170,260 C230,318 530,318 610,262" fill="none" stroke="#8a8a8a" stroke-width="1.8" marker-end="url(#g)"/><text x="390" y="322" font-size="11.5" fill="#5c5c5c" text-anchor="middle" font-weight="normal">skipping dependency A → C (data)</text>
+<path d="M620,90 C530,44 250,44 162,88" fill="none" stroke="#d9591a" stroke-width="1.8" stroke-dasharray="5 4" marker-end="url(#o)"/><text x="390" y="50" font-size="11.5" fill="#5c5c5c" text-anchor="middle" font-weight="normal">acknowledge C → A: A may not move on before C has captured</text>
+<path d="M70,356 H104" fill="none" stroke="#257de0" stroke-width="1.8" marker-end="url(#b)"/>
+<text x="112" y="360" font-size="12" fill="#191919" text-anchor="start" font-weight="normal">request (one token, delay line)</text>
+<path d="M330,356 H364" fill="none" stroke="#d9591a" stroke-width="1.8" stroke-dasharray="5 4" marker-end="url(#o)"/>
+<text x="372" y="360" font-size="12" fill="#191919" text-anchor="start" font-weight="normal">acknowledge (no token)</text>
+<path d="M590,356 H624" fill="none" stroke="#8a8a8a" stroke-width="1.8" marker-end="url(#g)"/>
+<text x="632" y="360" font-size="12" fill="#191919" text-anchor="start" font-weight="normal">data</text>
+</svg>
