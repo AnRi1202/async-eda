@@ -119,7 +119,7 @@ def size_direct(net: Network, timing: Timing, margin: float) -> Network:
     for t in net.terms:
         if (t.src, t.dst) in want and (t.tokens == 1 or t.src == IN):
             t.buffers = 0
-            missing = want[t.src, t.dst] - timing.arc(t)
+            missing = want[t.src, t.dst] - timing.arc(t) - (timing.env_min[1] if t.dst == SINK else 0.0)
             floor = 1 if t.src == t.dst else 0       # an undelayed self comparator is always false
             t.buffers = max(floor, -int(-(missing - 1e-9) // timing.unit))
     return net

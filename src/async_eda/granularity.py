@@ -30,7 +30,8 @@ Need = dict[tuple, float]                # dependency -> required separation, ma
 
 
 def dependency_graph(need: Need, ack: float, env: tuple[float, float] = (0.0, 0.0), *, join: bool = False) -> list[Edge]:
-    """``env``: response times of the environment at the input and at the output.
+    """``env``: delay from the phase register to the port, plus that of the environment if known, at
+    the input (hs_ack_o) and at the output (hs_req_o).
 
     ``join`` adds the controller that collects several input acknowledges. A minimised network may
     do without it, so it is no part of the bound, but the directly sized network has it.
@@ -38,7 +39,7 @@ def dependency_graph(need: Need, ack: float, env: tuple[float, float] = (0.0, 0.
     edges = []
     join = join and ((IN, OUT) in need or sum(i == IN for i, _ in need) > 1)
     for (i, j), d in need.items():
-        d = max(d, ack)
+        d = max(d - (env[1] if j == OUT else 0.0), ack)       # the request leaves after the port delay
         if i == IN:
             edges.append(Edge(IN, SINK if j == OUT else j, 0, d))
             edges.append(Edge(j, IN, 1, env[0] + (ack if j == OUT or join else 0.0)))

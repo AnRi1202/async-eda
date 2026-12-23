@@ -9,7 +9,7 @@ from async_eda.marked_graph import cycle_time, sccs
 
 from test_desync import random_design
 
-MARGIN, ACK = 0.2, 0.5
+MARGIN, ACK, ENV = 0.2, 0.5, (0.4, 0.3)
 
 
 def case(rng):
@@ -17,7 +17,7 @@ def case(rng):
     groups = partition(design, "scc")
     net = build_network(design, groups, "x")
     timing = Timing(unit=0.01, data={d: rng.uniform(0.6, 5) for d in net.deps},
-                    arcs={(t.src, t.dst, t.tokens): ACK for t in net.terms})
+                    arcs={(t.src, t.dst, t.tokens): ACK for t in net.terms}, env=ENV, env_min=ENV)
     return design, groups, net, timing, {d: v * (1 + MARGIN) for d, v in timing.data.items()}
 
 
@@ -26,7 +26,7 @@ class GranularityTest(unittest.TestCase):
         rng = random.Random(5)
         for k in range(120):
             _, _, net, timing, need = case(rng)
-            bound = cycle_bound(need, ACK)[0]
+            bound = cycle_bound(need, ACK, ENV)[0]
             direct = size_direct(net, timing, MARGIN)
             small = minimize(net, timing, MARGIN)
             best = refine(small, net, timing, MARGIN, budget=20_000) if k % 4 == 0 else small
@@ -34,7 +34,7 @@ class GranularityTest(unittest.TestCase):
                 self.assertTrue(feasible(n, timing, MARGIN), (k, name))
                 self.assertGreaterEqual(predicted_cycle(n, timing), bound - 1e-6, (k, name))
             self.assertLessEqual(predicted_cycle(direct, timing), bound + ACK + timing.unit, k)
-            exact = cycle_time(dependency_graph(need, ACK, join=True))[0]
+            exact = cycle_time(dependency_graph(need, ACK, ENV, join=True))[0]
             self.assertLessEqual(abs(predicted_cycle(direct, timing) - exact), timing.unit, k)
             self.assertLessEqual(objective(best), objective(small), k)
 
@@ -42,15 +42,15 @@ class GranularityTest(unittest.TestCase):
         rng = random.Random(6)
         for k in range(120):
             design, groups, _, _, need = case(rng)
-            alone = cycle_bound(coarsen(need, {i: 0 for i in range(len(groups))}), ACK)[0]
-            finest = cycle_time(dependency_graph(need, ACK, join=True))[0]
+            alone = cycle_bound(coarsen(need, {i: 0 for i in range(len(groups))}), ACK, ENV)[0]
+            finest = cycle_time(dependency_graph(need, ACK, ENV, join=True))[0]
             target = alone + rng.random() * max(0.0, finest - alone)
-            merged, trace = merge_for_cycle(design, groups, need, ACK, target)
+            merged, trace = merge_for_cycle(design, groups, need, ACK, target, ENV)
             self.assertEqual(sorted(r for g in merged for r in g), sorted(design.registers))
             self.assertEqual(len(merged), trace[-1][0])
             where = {r: i for i, g in enumerate(merged) for r in g}
             coarse = coarsen(need, {i: where[g[0]] for i, g in enumerate(groups)})
-            self.assertAlmostEqual(cycle_time(dependency_graph(coarse, ACK, join=True))[0], trace[-1][1], 6)
+            self.assertAlmostEqual(cycle_time(dependency_graph(coarse, ACK, ENV, join=True))[0], trace[-1][1], 6)
             self.assertTrue(trace[-1][1] <= target + 1e-6 or len(merged) < len(groups) or finest <= alone + 1e-9, k)
             edges = {(i, j) for i, j in quotient(design, merged) if i != j}
             comps = sccs(range(len(merged)), lambda v: [j for i, j in edges if i == v])
