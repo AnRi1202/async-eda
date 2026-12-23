@@ -21,13 +21,17 @@ def data_ports(module: dict) -> tuple[list[tuple[str, int]], list[tuple[str, int
 
 
 def random_vectors(ins: list[tuple[str, int]], n: int, seed: int, hold: dict[str, float] | None = None,
-                   fixed: dict[str, int] | None = None) -> list[dict[str, int]]:
-    """Random stimulus. ``hold[port]`` is the chance of keeping the previous value."""
+                   fixed: dict[str, int] | None = None, make: dict | None = None) -> list[dict[str, int]]:
+    """Random stimulus. ``hold[port]`` is the chance of keeping the previous value;
+    ``make[port](rng, k)`` produces the k-th value or None for the default treatment."""
     rng = random.Random(seed)
     out, last = [], {}
-    for _ in range(n):
+    for k in range(n):
         for name, width in ins:
-            if fixed and name in fixed:
+            value = make[name](rng, k) if make and name in make else None
+            if value is not None:
+                last[name] = value
+            elif fixed and name in fixed:
                 last[name] = fixed[name]
             elif name not in last or rng.random() >= (hold or {}).get(name, 0):
                 last[name] = rng.getrandbits(width)
@@ -58,7 +62,9 @@ def _connect(ins, outs) -> tuple[str, str, int, int]:
     return ", ".join(conns), "", max(wi, 1), max(wo, 1)
 
 
-def sync_bench(module: dict, top: str, n: int, *, period: float = 10.0, gate: bool = False) -> str:
+def sync_bench(module: dict, top: str, n: int, *, period: float = 10.0, gate: bool = False,
+               input_delay: float = 0.3) -> str:
+    """Inputs change ``input_delay`` after the clock edge; outputs are sampled just before the next one."""
     ins, outs = data_ports(module)
     conn, _, wi, wo = _connect(ins, outs)
     sdf = """
@@ -72,12 +78,10 @@ module tb;
         if ($value$plusargs("vcd=%s", file)) begin $dumpfile(file); $dumpvars(0, dut); end
         if (!$value$plusargs("vec=%s", file)) $fatal(1, "vec"); $readmemh(file, vec);
         if (!$value$plusargs("log=%s", file)) $fatal(1, "log"); log = $fopen(file, "w");
-        #1 rst_n = 0; #100 rst_n = 1; #{period};
-        t0 = $realtime;
+        #1 rst_n = 0; #100 rst_n = 1; t0 = $realtime;
         for (k = 0; k < {n}; k = k + 1) begin
-            din = vec[k]; #({period}/2.0 * 0.98); $fdisplay(log, "%h", dout);
-            #({period}/2.0 * 0.02) clk = 1; #({period}/2.0 * 0.04);
-            #({period}/2.0 * 0.96) clk = 0;
+            #({input_delay}) din = vec[k]; #({period / 2 - input_delay}) clk = 0;
+            #({period / 2 - 0.002}) $fdisplay(log, "%h", dout); #0.002 clk = 1;
         end
         $fclose(log); $display("cycle_ns %f", ($realtime - t0) / {n}); $finish;
     end
@@ -125,3 +129,42 @@ module tb;
     initial #{limit} begin $display("TIMEOUT after %0d tokens", k); $finish; end
 endmodule
 """
+
+
+def source_bench(module: dict, top: str, n: int, *, clock: str, reset: str, active: int,
+                 params: dict[str, int] | None = None) -> str:
+    """The original RTL under the same stimulus. Registers without reset stay x, printed in binary."""
+    ins, outs = data_ports(module)
+    conn, _, wi, wo = _connect(ins, outs)
+    par = " #(" + ", ".join(f".{k}({v})" for k, v in (params or {}).items()) + ")" if params else ""
+    return f"""`timescale 1ns/1ps
+module tb;
+    reg clk = 0, rst = {active}; reg [{wi-1}:0] din = 'bx, vec [0:{n-1}]; wire [{wo-1}:0] dout;
+    reg [8*512-1:0] file; integer log, k;
+    {top}{par} dut (.{clock}(clk), .{reset}(rst), {conn});
+    initial begin
+        if (!$value$plusargs("vec=%s", file)) $fatal(1, "vec"); $readmemh(file, vec);
+        if (!$value$plusargs("log=%s", file)) $fatal(1, "log"); log = $fopen(file, "w");
+        #5 clk = 1; #5 clk = 0; #1 rst = {1 - active};
+        for (k = 0; k < {n}; k = k + 1) begin
+            din = vec[k]; #4 $fdisplay(log, "%b", dout); #1 clk = 1; #5 clk = 0;
+        end
+        $fclose(log); $finish;
+    end
+endmodule
+"""
+
+
+def agrees(source_log: str, reference_log: str, width: int) -> tuple[bool, float]:
+    """Compare a binary log with x as don't-care against a hex log; also return the share of known bits."""
+    a, b = source_log.split(), reference_log.split()
+    known = total = 0
+    for x, y in zip(a, b, strict=True):
+        word = bin(int(y, 16))[2:].zfill(width)
+        total += width
+        for p, q in zip(x, word, strict=True):
+            if p in "01":
+                known += 1
+                if p != q:
+                    return False, known / total
+    return True, known / max(total, 1)

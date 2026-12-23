@@ -59,6 +59,47 @@ class _Bits:
         return out
 
 
+def _next_state_under_reset(data: dict, name: str, rst: int, active: int, out: Path) -> dict[int, str]:
+    """Register bits that reset clocks force to a constant, whatever the state and inputs were.
+
+    A synchronous reset may be merged with other conditions, so the value is read from the
+    next-state functions: assert the reset, assume nothing about the registers, simplify, substitute
+    what became constant and repeat. Knowledge only grows, so this stops at the ternary fixpoint.
+    """
+    module = data["modules"][name]
+    ffs = [c for c in module["cells"].values() if is_ff_type(c["type"])]
+    known: dict[int, str] = {}
+    while True:
+        sub = {rst: str(active), **known}
+        swap = lambda bits: [sub.get(b, b) for b in bits]
+        cells = {n: {**c, "connections": {p: swap(v) if c["port_directions"][p] == "input" else v
+                                          for p, v in c["connections"].items()}}
+                 for n, c in module["cells"].items() if not is_ff_type(c["type"]) and c["type"] not in _IGNORED}
+        ports = {f"q{k}": dict(direction="input", bits=c["connections"]["Q"]) for k, c in enumerate(ffs)}
+        ports |= {f"i{k}": dict(direction="input", bits=p["bits"])
+                  for k, p in enumerate(module["ports"].values()) if p["direction"] == "input"}
+        for k, c in enumerate(ffs):
+            ports[f"d{k}"] = dict(direction="output", bits=swap(c["connections"]["D"]))
+            if "EN" in c["connections"]:
+                ports[f"e{k}"] = dict(direction="output", bits=swap(c["connections"]["EN"]))
+        nets = {p: dict(hide_name=0, bits=v["bits"], attributes={}) for p, v in ports.items()}
+        (out / "reset.json").write_text(json.dumps({"modules": {"m": dict(
+            attributes={}, ports=ports, cells=cells, netnames=nets)}}))
+        run_yosys("read_json reset.json; opt -full; write_json reset.json", out)
+        seen = json.loads((out / "reset.json").read_text())["modules"]["m"]["ports"]
+        found = dict(known)
+        for k, c in enumerate(ffs):
+            if "EN" in c["connections"] and seen[f"e{k}"]["bits"] != [c["parameters"]["EN_POLARITY"][-1]]:
+                continue
+            for q, d in zip(c["connections"]["Q"], seen[f"d{k}"]["bits"]):
+                if d in ("0", "1"):
+                    found[q] = d
+        if found == known:
+            (out / "reset.json").unlink()
+            return known
+        known = found
+
+
 def normalize(sources: Iterable[str | Path], top: str, out_dir: str | Path, *, clock: str = "clk",
               reset: str | None = None, reset_low: bool | None = None,
               params: dict[str, int] | None = None, includes: Iterable[str | Path] = (),
@@ -70,8 +111,8 @@ def normalize(sources: Iterable[str | Path], top: str, out_dir: str | Path, *, c
     reads = " ".join(f'"{Path(s).resolve()}"' for s in sources)
     chparam = "".join(f" -chparam {k} {v}" for k, v in (params or {}).items())
     run_yosys(f"read_verilog -sv{flags} {reads}; hierarchy -check -top {top}{chparam}; proc; flatten; "
-              "opt -full; memory -nomap; memory_map; opt -full; wreduce; opt_clean; "
-              f"rename -top {top}_flat; write_json flat.json", out)
+              "opt -full -nosdff; memory -nomap; memory_map; opt -full -nosdff; wreduce; opt_clean; "
+              f"rename -top {top}_flat; write_json flat.json; opt -full; write_json inferred.json", out)
     data = json.loads((out / "flat.json").read_text())
     module = data["modules"][f"{top}_flat"]
     ports, cells = module["ports"], module["cells"]
@@ -94,17 +135,19 @@ def normalize(sources: Iterable[str | Path], top: str, out_dir: str | Path, *, c
     if async_nets - {tuple(rst)}:
         raise ValueError("an asynchronous reset is not driven directly by the reset port")
 
-    levels = set()
     for name, c in ffs.items():
-        if c["type"] not in ("$dff", "$dffe", "$adff", "$adffe", "$sdff", "$sdffe", "$sdffce"):
+        if c["type"] not in ("$dff", "$dffe", "$adff", "$adffe"):
             raise ValueError(f"unsupported storage element {c['type']} ({name})")
         if c["connections"]["CLK"] != clk or not _const(c, "CLK_POLARITY"):
             raise ValueError(f"{name}: every register must use the rising edge of {clock}")
+    # The polarity shows in registers whose reset pin Yosys drives straight from the port.
+    levels = set() if reset_low is None else {int(not reset_low)}
+    inferred = json.loads((out / "inferred.json").read_text())["modules"][f"{top}_flat"]
+    for c in inferred["cells"].values():
         for pin, pol in (("ARST", "ARST_POLARITY"), ("SRST", "SRST_POLARITY")):
-            if c["connections"].get(pin) == rst:
+            if is_ff_type(c["type"]) and c["connections"].get(pin) == inferred["ports"][reset]["bits"]:
                 levels.add(_const(c, pol))
-    if reset_low is not None:
-        levels.add(int(not reset_low))
+    (out / "inferred.json").unlink()
     if len(levels) != 1:
         raise ValueError("the reset polarity is ambiguous; pass reset_low explicitly")
     active = levels.pop()
@@ -117,17 +160,7 @@ def normalize(sources: Iterable[str | Path], top: str, out_dir: str | Path, *, c
                 if v in "01":
                     init[bit] = v
 
-    # Synchronous clears driven by ordinary logic go back into the datapath.
-    clears = [n for n, c in ffs.items() if "SRST" in c["connections"] and c["connections"]["SRST"] != rst]
-    for n in clears:
-        cells[n]["attributes"]["aeda_clear"] = "1"
-    if clears:
-        (out / "marked.json").write_text(json.dumps(data))
-        run_yosys("read_json marked.json; dffunmap -srst-only a:aeda_clear; opt_clean; write_json flat.json", out)
-        data = json.loads((out / "flat.json").read_text())
-        module = data["modules"][f"{top}_flat"]
-        ports, cells = module["ports"], module["cells"]
-        clk, rst = ports[clock]["bits"], ports[reset]["bits"]
+    forced = _next_state_under_reset(data, f"{top}_flat", rst[0], active, out)
 
     fresh = _Bits(module)
     rst_n = fresh()
@@ -138,15 +171,10 @@ def normalize(sources: Iterable[str | Path], top: str, out_dir: str | Path, *, c
         if not is_ff_type(c["type"]):
             continue
         width = len(conn["Q"])
-        value = par.get("ARST_VALUE") or par.get("SRST_VALUE")
+        value = par.get("ARST_VALUE")
         value = _bits(value, width) if value else "".join(
-            init.get(b, "0") for b in reversed(conn["Q"]))
+            forced.get(b, init.get(b, "0")) for b in reversed(conn["Q"]))
         value = value.replace("x", "0")
-        for pin in ("ARST", "SRST"):
-            conn.pop(pin, None)
-            c["port_directions"].pop(pin, None)
-        for key in [k for k in par if k.startswith(("ARST", "SRST"))]:
-            del par[key]
         c["type"] = "$adffe" if "EN" in conn else "$adff"
         par.update(ARST_POLARITY="0", ARST_VALUE=value)
         conn["ARST"] = rst_n
@@ -161,6 +189,9 @@ def normalize(sources: Iterable[str | Path], top: str, out_dir: str | Path, *, c
             p["bits"] = [idle if b == rst[0] else b for b in p["bits"]]
     for n in module["netnames"].values():
         n["attributes"].pop("init", None)
+    # Cells carry their own signedness; OpenROAD does not read signed declarations.
+    for n in (*module["netnames"].values(), *ports.values()):
+        n.pop("signed", None)
     del ports[reset], ports[clock]
     for name, bits in (("clk", clk), ("rst_n", rst_n)):
         if name in ports:
