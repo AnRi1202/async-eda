@@ -31,12 +31,19 @@ violation; \SimFails{} failed.
 \item \textit{Sensitivity.} We scaled all request lines of a routed netlist in steps of 5\,\% down to zero, predicted the first failure from
 the marked graph, and simulated each step (Fig.~\ref{fig:faults}). In \FaultPoints{} simulations of \FaultRuns{} layouts, \FaultEscapes{}
 failed at a scale that the sign-off considers safe.
+\item \textit{Local variation.} We scaled the delay of every cell, control included, by its own normally distributed factor and
+simulated \VarSamples{} samples (Fig.~\ref{fig:variation}). With a standard deviation of 5\,\% \VarFailFive{} samples failed, with 10\,\% \VarFailTen,
+with 20\,\% \VarFailTwenty{} and with 30\,\% \VarFailThirty.
 \end{itemize}
-The predicted cycle time differs from the simulated one by \CycleErrMean\,\% on average and by \CycleErrMax\,\% at most.
+The routed cycle times lie between \BoundRatioMin{} and \BoundRatioMax{} times the bound of Theorem~\ref{th:bound}, evaluated with the
+delays of the same layout. The predicted cycle time differs from the simulated one by \CycleErrMean\,\% on average and by \CycleErrMax\,\% at most.
 
 \begin{figure}[t]\centering\maybegraphics[width=\columnwidth]{figures/faults}
 \caption{Scaling the request lines of routed designs. The simulation never fails above the
 limit that the sign-off predicts.}\label{fig:faults}\end{figure}
+
+\begin{figure}[t]\centering\maybegraphics[width=0.95\columnwidth]{figures/variation}
+\caption{Failing samples when the delay of every cell varies independently.}\label{fig:variation}\end{figure}
 
 \subsection{Regions and speed}
 Fig.~\ref{fig:granularity} shows the cycle time against the number of regions, computed with delays measured after synthesis.

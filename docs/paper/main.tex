@@ -85,8 +85,8 @@ language with constraint generation; its input is not synchronous RTL.
 Memories are mapped to flip-flops, and the input must have one clock and one
 reset. Every region clicks for every token; clock gating inside a region is not
 inferred, so a synchronous design with clock gating remains the better choice for
-idle power. The sign-off uses one delay per arc and corner and covers local variation
-only by the margin. Controllers are arranged statically; arbitration and
+idle power. The sign-off uses one delay per arc and corner; a margin of 20\,\% corresponds to
+opposite derates of 9\,\% on data and control, and the experiments on local variation do not replace a statistical sign-off. Controllers are arranged statically; arbitration and
 conditional token flow are outside the model. The environment is assumed to
 follow the two-phase protocol, and the reset pulse to be longer than the longest
 data path. No circuit was fabricated.

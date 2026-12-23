@@ -93,7 +93,8 @@ partition of it is possible without adding storage.
 
 \subsection{A lower bound on the cycle time}
 Splitting registers over several regions has a price. Let $a$ be the smallest
-latency of a controller arc. Attach the weight $D_{ij}(1+m)$ and one token to
+latency from one click to the next through a controller (for a peer that is a port, the smallest latency from the
+port to the click). Attach the weight $D_{ij}(1+m)$ and one token to
 every request edge of the direct network, and the weight $a$ and no token to
 every acknowledge edge. Call the maximum cycle ratio of this graph
 $\lambda^\ast(\pi)$.

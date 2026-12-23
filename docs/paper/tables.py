@@ -151,6 +151,12 @@ def main() -> None:
     faults = [f for p in ("sky130hd", "gf180") for f in read(f"{p} delay faults.tsv")]
     n["FaultRuns"], n["FaultPoints"] = str(len(faults)), str(sum(int(f["points"]) for f in faults))
     n["FaultEscapes"] = str(sum(int(f["failures_above_prediction"]) for f in faults))
+    quality = [num(r, "cycle_ns") / num(r, "bound_ns") for r in asynchronous if num(r, "bound_ns")]
+    n["BoundRatioMin"], n["BoundRatioMax"] = (fmt(f(quality), ".2f") if quality else "--" for f in (min, max))
+    varied = [v for p in ("sky130hd", "gf180") for v in read(f"{p} variation.tsv")]
+    n["VarSamples"] = str(sum(int(v["samples"]) for v in varied))
+    for tag, s in (("Five", 0.05), ("Ten", 0.1), ("Twenty", 0.2), ("Thirty", 0.3)):
+        n[f"VarFail{tag}"] = f"{sum(int(v['failed']) for v in varied if float(v['sigma']) == s)} of {sum(int(v['samples']) for v in varied if float(v['sigma']) == s)}"
     rtl = read("rtl checks.tsv")
     n["RtlChecks"] = str(len(rtl))
     n["RtlFails"] = str(sum(not (r["source_equal"] == r["certificate"] == r["equivalent"] == "True") for r in rtl))
