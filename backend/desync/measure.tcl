@@ -62,6 +62,9 @@ foreach d $deps {
     puts $f "$i\t$j\t$req\t$hold\t$arr"
 }
 close $f
+read_sdc $::env(SDC).arcs
+with_output_to_variable disabled { report_disabled_edges }
+if {[regexp -line {^.*loop$} $disabled hit]} { error "timing loop outside the click gates: $hit" }
 set f [open $out/arcs.tsv w]
 puts $f "index\tmin\tmax"
 foreach a $arcs {

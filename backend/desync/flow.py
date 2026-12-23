@@ -80,10 +80,17 @@ def orfs(plat: Platform, top: str, nick: str, variant: str, files: list[Path], s
          stage: str, log: Path, threads: int) -> Path:
     base = f"/work/build/orfs/{{}}/{plat.name}/{nick}/{variant}"
     target = dict(synth="synth", cts="cts", finish=base.format("logs") + "/6_report.log")[stage]
-    docker(["make", "-C", FLOW, "DESIGN_CONFIG=/work/backend/desync/config.mk", "WORK_HOME=/work/build/orfs",
+    make = ["make", "-C", FLOW, "DESIGN_CONFIG=/work/backend/desync/config.mk", "WORK_HOME=/work/build/orfs",
             f"PLATFORM={plat.name}", f"DESIGN_NAME={top}", f"DESIGN_NICKNAME={nick}", f"FLOW_VARIANT={variant}",
             "VERILOG_FILES=" + " ".join(inside(f) for f in files), f"SDC_FILE={inside(sdc)}",
-            f"CORE_UTILIZATION={util}", f"NUM_CORES={threads}", *plat.flags, target], log=log)
+            f"CORE_UTILIZATION={util}", f"NUM_CORES={threads}", *plat.flags]
+    try:
+        docker([*make, target], log=log)
+    except RuntimeError:
+        if stage == "synth" or "RSZ-3006" not in log.read_text():
+            raise
+        # The repair wants to buffer in front of a protected comparator: repair by sizing only.
+        docker([*make, "SETUP_MOVE_SEQUENCE=unbuffer,sizeup,swap", target], log=log)
     return ROOT / "build/orfs/results" / plat.name / nick / variant
 
 
@@ -133,8 +140,17 @@ def merge_sdf(cut: Path, out: Path) -> None:
     out.write_text(text.replace("u_root", "u_fire"))
 
 
-def queries(plat: Platform, net: Network, module: dict, period: float, sdc: Path, plan: Path) -> list[tuple]:
-    """Write the measurement constraints and the query plan; return the arc list."""
+def tree_latency(plat: Platform, bits: int) -> float:
+    """Expected click tree latency before there is a tree (fitted to placed sky130hd designs, in delay units)."""
+    return plat.unit * (0.9 + 0.6 * math.log2(bits + 1)) if bits else 0.0
+
+
+def queries(plat: Platform, net: Network, module: dict, period: float, sdc: Path, plan: Path, ideal: bool = False) -> list[tuple]:
+    """Write the measurement constraints and the query plan; return the arc list.
+
+    <sdc> holds the clocks, <sdc>.arcs the exceptions that make the comparator arcs visible: they
+    are loaded after the data paths have been measured, because every exception slows the timer down.
+    """
     fire = lambda n: "[get_pins {%s}]" % " ".join(f"u_ctl_{n}.u_fire/{p}" for p in plat.fire)
     start = lambda n: {IN: "[get_ports hs_req_i]", OUT: "[get_ports hs_ack_i]"}.get(
         n, f"[get_pins u_ctl_{n}.g.u_phase/CLK]")
@@ -147,7 +163,9 @@ def queries(plat: Platform, net: Network, module: dict, period: float, sdc: Path
         order.setdefault(t.src, [])
         if t.buffers and t.buffers not in order[t.src]:
             order[t.src].append(t.buffers)
-    for t in net.terms:
+    # Before placement only the typical arc delay matters; a sample is enough in large networks.
+    stride = -(-len(net.terms) // 300) if ideal and len(net.terms) > 600 else 1
+    for t in net.terms[::stride]:
         spec = f"-from {start(t.src)}"
         if t.src == t.dst:
             taps = sorted(order[t.src])
@@ -171,9 +189,15 @@ def queries(plat: Platform, net: Network, module: dict, period: float, sdc: Path
             arcs.append(("go", n))
             specs.append(f"-from [get_ports rst_n] -to {fire(n)}")
     lines = clocks(plat, net, period, "u_root") + ["set_input_transition 0.08 [get_ports aeda_root]"]
-    for s in specs:                        # makes the AND inputs legal path endpoints
-        lines += [f"set_min_delay 0 {s}", f"set_max_delay {period} {s}"]
+    if ideal:                              # after synthesis one gate drives all registers of a region
+        design = analyze(module)
+        lines = [x for x in lines if not x.startswith("set_propagated_clock")] + ["set_clock_transition 0.1 [all_clocks]"]
+        for n in net.nodes:
+            bits = sum(design.registers[r].width for r in net.groups[n]) if isinstance(n, int) and n < len(net.groups) else 0
+            lines.append(f"set_clock_latency {tree_latency(plat, bits):.4f} [get_clocks ck_{n}]")
     sdc.write_text("\n".join(lines) + "\n")
+    # Makes the AND inputs legal path endpoints.
+    Path(f"{sdc}.arcs").write_text("".join(f"set_min_delay 0 {s}\nset_max_delay {period} {s}\n" for s in specs))
     deps = []
     for i, j in net.deps:
         a = f"-from [get_ports -quiet {names('input')}]" if i == IN else f"-from [get_clocks ck_{i}]"
@@ -189,7 +213,7 @@ def queries(plat: Platform, net: Network, module: dict, period: float, sdc: Path
 def measure(plat: Platform, net: Network, module: dict, period: float, results: Path, out: Path, *,
             lib: str | None = None, stage: str = "finish", netlist: bool = False) -> dict:
     out.mkdir(parents=True, exist_ok=True)
-    arcs = queries(plat, net, module, period, out / "measure.sdc", out / "plan.tcl")
+    arcs = queries(plat, net, module, period, out / "measure.sdc", out / "plan.tcl", ideal=stage == "synth")
     env = dict(LIB=lib or plat.lib, ODB=inside(results / dict(synth="1_synth.odb", cts="4_cts.odb", finish="6_final.odb")[stage]),
                SDC=inside(out / "measure.sdc"), PLAN=inside(out / "plan.tcl"), PERIOD=str(period), OUT=inside(out))
     if stage == "cts":
@@ -208,12 +232,15 @@ def measure(plat: Platform, net: Network, module: dict, period: float, results: 
     for name, body in re.findall(r"\(INSTANCE u_ctl_(\w+?)\\?\.u_root\)(.*?)\n \)", (out / "cut.sdf").read_text(), re.S):
         values = [float(v) for v in re.findall(r":([\d.]+):", " ".join(re.findall(r"IOPATH.*", body)))]
         fire[name] = (min(values), max(values))
+    if stage == "synth":                   # as if every click gate drove a tree root only
+        fire = {k: min(fire.values()) for k in fire}
     m: dict = dict(required={}, hold={}, term=[], own={}, go={}, summary={})
     known = {str(n): n for n in [*net.nodes, IN, OUT]}
     with (out / "data.tsv").open() as f:
         for r in csv.DictReader(f, delimiter="\t"):
             key = (known.get(r["src"], r["src"]), known.get(r["dst"], r["dst"]))
             m["required"][key], m["hold"][key] = number(r["required"]), number(r["hold_need"])
+    measured: dict[int, tuple] = {}
     with (out / "arcs.tsv").open() as f:
         for (kind, what), r in zip(arcs, csv.DictReader(f, delimiter="\t"), strict=True):
             pair = (number(r["min"]), number(r["max"]))
@@ -223,11 +250,12 @@ def measure(plat: Platform, net: Network, module: dict, period: float, results: 
                 gate = fire[str(what.dst if kind == "term" else what)]
                 pair = (pair[0] + gate[0], pair[1] + gate[1])
             if kind == "term":
-                m["term"].append(pair)
+                measured[id(what)] = pair
             elif kind in ("own", "go"):
                 m[kind][what] = pair
             else:
                 m[kind] = pair
+    m["term"] = [measured.get(id(t)) for t in net.terms]
     for line in (out / "summary.tsv").read_text().splitlines():
         k, v = line.split("\t")
         m["summary"][k] = float(v)
@@ -296,7 +324,8 @@ def to_timing(plat: Platform, net: Network, m: dict, old: Timing) -> Timing:
     if used:
         t.unit = sum(d for d, _ in used) / sum(n for _, n in used)
     for x, p, line in zip(net.terms, m["term"], m["lines"]):
-        t.arcs[x.src, x.dst, x.tokens] = max(0.0, p[0] - line)
+        if p:
+            t.arcs[x.src, x.dst, x.tokens] = max(0.0, p[0] - line)
     for d, v in m["required"].items():
         if v is not None:
             t.data[d] = v
@@ -308,7 +337,7 @@ def latency(net: Network, m: dict) -> tuple[float, tuple[float, float]]:
 
     The median, because a controller of the unreduced network may have a deep AND tree that merging removes.
     """
-    acks = sorted(p[0] for t, p in zip(net.terms, m["term"]) if t.src not in (IN, OUT) and not t.buffers and t.dst != JOIN)
+    acks = sorted(p[0] for t, p in zip(net.terms, m["term"]) if p and t.src not in (IN, OUT) and not t.buffers and t.dst != JOIN)
     side = lambda k: sum(m[k]) / 2 if k in m else 0.0
     return (acks[len(acks) // 2] if acks else 0.0), (side("in"), side("out"))
 
@@ -351,6 +380,8 @@ def run_async(a, bench, plat: Platform, work: Path, source: Path) -> dict:
         (work / "finest.json").write_text(json.dumps(dict(
             groups=groups, required=[[*k, seen.required(k)] for k in full.deps], ack=ack, env=env, unit=seen.unit,
             margin=a.margin)))
+        if a.stop == "synth":
+            return dict(regions=len(groups), deps=len(full.deps), ack=ack)
         alone = cycle_bound(coarsen(need, {i: 0 for i in range(len(groups))}), ack, env)[0]
         groups, trace = merge_for_cycle(design, groups, need, ack, alone * (1 + a.slack), env)
         trace = dict(single=alone, target=alone * (1 + a.slack), ack=ack, env=env, steps=trace)
@@ -468,8 +499,9 @@ def main() -> int:
     ap.add_argument("--hold-credit", type=float, default=0.3)
     ap.add_argument("--plain-delay", action="store_true", help="single-cell delay lines, no fine steps or balancing")
     ap.add_argument("--slack", type=float, default=0.10, help="timed: allowed cycle time over the single region")
-    ap.add_argument("--stop", default="finish", choices=("cts", "finish"),
-                    help="cts: close on placement parasitics only (design-space sweeps)")
+    ap.add_argument("--stop", default="finish", choices=("synth", "cts", "finish"),
+                    help="cts: close on placement parasitics only (design-space sweeps); synth: with --policy timed, "
+                         "only measure the finest partition for explore.py")
     ap.add_argument("--period", type=float)
     ap.add_argument("--util", type=int)
     ap.add_argument("--max-tries", type=int, default=8)
@@ -478,7 +510,7 @@ def main() -> int:
     fetch()
     bench, plat = benches()[a.bench], PLATFORMS[a.platform]
     base = ROOT / "build/desync" / plat.name / a.bench
-    tag = "sync" if a.sync else f"{a.policy}{a.regions or ''}{round(100 * a.slack) if a.policy == "timed" and a.slack != 0.1 else ""}_{a.mode}" + ("_plain" if a.plain_delay else "") + ("_cts" if a.stop == "cts" else "")
+    tag = "sync" if a.sync else f"{a.policy}{a.regions or ''}{round(100 * a.slack) if a.policy == "timed" and a.slack != 0.1 else ""}_{a.mode}" + ("_plain" if a.plain_delay else "") + (f"_{a.stop}" if a.stop != "finish" else "")
     work = base / tag
     begin = time.time()
     source = normalize(bench.files, bench.top, base / tag / "rtl", **bench.options)

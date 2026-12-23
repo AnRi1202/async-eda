@@ -21,13 +21,14 @@ class Bench:
     stimulus: dict = field(default_factory=dict)       # random_vectors()
     util: int = 40
     vectors: int = 300
+    large: bool = False                       # partitions are studied after synthesis; layout only on request
 
 
 def fetch() -> None:
-    if (ORFS_RTL / "aes").exists():
+    if (ORFS_RTL / "aes").exists() and (ORFS_RTL / "dynamic_node").exists():
         return
     ORFS_RTL.mkdir(parents=True, exist_ok=True)
-    names = "aes gcd uart spi riscv32i jpeg tpu picorv32"
+    names = "aes gcd uart spi riscv32i jpeg tpu picorv32 dynamic_node"
     subprocess.run(["docker", "run", "--rm", "-v", f"{ORFS_RTL}:/o", IMAGE, "bash", "-c",
                     f"cd /OpenROAD-flow-scripts/flow/designs/src && cp -r {names} /o/ && chmod -R a+rwX /o"], check=True)
 
@@ -74,4 +75,12 @@ def benches() -> dict[str, Bench]:
         "aes": Bench("aes_cipher_top", _rtl("aes", "aes_cipher_top.v", "aes_key_expand_128.v", "aes_rcon.v",
                                             "aes_sbox.v"), dict(sky130hd=4.0, gf180=6.5),
                      dict(reset="rst", reset_low=True, includes=[ORFS_RTL / "aes"]), dict(hold=dict(ld=.0)), vectors=120),
+        "picorv32": Bench("picorv32", _rtl("picorv32", "picorv32.sv"), dict(sky130hd=6.0, gf180=10.0),
+                          dict(reset="resetn", reset_low=True), large=True),
+        "dyn_node": Bench("dynamic_node_top_wrap", _rtl("dynamic_node", "dynamic_node.pickle.v"),
+                          dict(sky130hd=6.0, gf180=10.0), dict(reset="reset_in", reset_low=False), large=True),
+        "jpeg": Bench("jpeg_encoder", _rtl("jpeg", *(f"{n}.v" for n in (
+            "jpeg_encoder fdct dct dctu dctub dct_mac zigzag jpeg_qnr div_su div_uu jpeg_rle jpeg_rle1 jpeg_rzs").split())),
+                      dict(sky130hd=5.0, gf180=9.0), dict(reset="rst", reset_low=True, includes=[ORFS_RTL / "jpeg/include"]),
+                      dict(fixed=dict(ena=1)), large=True),
     }

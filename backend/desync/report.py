@@ -92,14 +92,15 @@ def main() -> int:
         rows = [r for r in rows if r]
         rank = {v: k for k, v in enumerate(VARIANTS)}
         rows.sort(key=lambda r: (ORDER.index(r["bench"]), rank.get(r["variant"], 9), r["variant"]))
-        write(f"{plat} routed.tsv", [r for r in rows if not r["variant"].endswith("_cts")])
+        write(f"{plat} routed.tsv", [r for r in rows if not r["variant"].endswith(("_cts", "_synth"))])
         write(f"{plat} placed sweeps.tsv", [r for r in rows if r["variant"].endswith("_cts")])
         write(f"{plat} partitions.tsv", [dict(bench=b, policy=r["policy"], regions=r["regions"], largest_bits=r["largest_bits"],
-              bound_ns=r["bound"], direct_cycle_ns=r["direct_cycle"], min_cycle_ns=r["min_cycle"],
-              direct_comparators=r["direct"]["comparators"], min_comparators=r["min"]["comparators"],
-              direct_units=r["direct"]["buffers"], min_units=r["min"]["buffers"], direct_area_units=r["direct_area"],
-              min_area_units=r["min_area"], seconds=r["seconds"])
-              for b in ORDER for r in load(RUNS / plat / b / "timed_min/explore.json").get("rows", [])])
+              bound_ns=r["bound"], direct_cycle_ns=r["direct_cycle"], min_cycle_ns=r["min_cycle"] or "",
+              direct_comparators=r["direct"]["comparators"], min_comparators=(r["min"] or {}).get("comparators", ""),
+              direct_units=r["direct"]["buffers"], min_units=(r["min"] or {}).get("buffers", ""), direct_area_units=r["direct_area"],
+              min_area_units=r["min_area"] or "", seconds=r["seconds"])
+              for b in ORDER for r in (load(RUNS / plat / b / "timed_min/explore.json")
+                        or load(RUNS / plat / b / "timed_min_synth/explore.json")).get("rows", [])])
         write(f"{plat} delay faults.tsv", [dict(bench=f["bench"], variant=f["variant"], margin=f["margin"],
               predicted_factor=f["predicted_factor"], first_failure=f["first_failure"], passes_below_prediction=sum(
                   s == "ok" and float(k) < f["predicted_factor"] for k, s in f["outcomes"].items()),

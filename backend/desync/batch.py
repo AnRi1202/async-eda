@@ -25,6 +25,7 @@ VARIANTS = {
     "dse": [(f"greedy{k}_min_cts", ["--policy", "greedy", "--regions", str(k), "--stop", "cts"]) for k in (2, 3, 4, 6, 9, 14, 24)]
            + [(f"{p}_min_cts", ["--policy", p, "--stop", "cts"]) for p in ("single", "level", "scc")]
            + [(f"timed{x if x != 10 else str()}_min_cts", ["--policy", "timed", "--slack", str(x / 100), "--stop", "cts"]) for x in (3, 10, 25, 50)],
+    "synth": [("timed_min_synth", ["--policy", "timed", "--stop", "synth"])],
     "plain": [("level_min_plain_cts", ["--policy", "level", "--plain-delay", "--stop", "cts"])],
 }
 ONE_SCC = {"gcd", "riscv32i"}                 # every policy yields the same single region
@@ -53,15 +54,15 @@ def main() -> int:
     a = ap.parse_args()
     base = ROOT / "build/desync" / a.platform
     jobs = []
-    for b in a.bench or benches():
+    for b in a.bench or [n for n, b in benches().items() if not b.large]:
         if a.set == "lec":
             jobs += [(f"{b}/{r.parent.name}/lec", ["backend/desync/lec.py", str(r.parent), "--mutants", "5"],
                       r.parent / "lec.json", r.parent / "lec.log")
-                     for r in sorted((base / b).glob("*/result.json")) if not r.parent.name.endswith("_cts")]
+                     for r in sorted((base / b).glob("*/result.json")) if not r.parent.name.endswith(("_cts", "_synth"))]
             continue
         if a.set == "sim":
             for r in sorted((base / b).glob("*/result.json")):
-                if r.parent.name.endswith("_cts"):
+                if r.parent.name.endswith(("_cts", "_synth")):
                     continue
                 for c in a.corners:
                     jobs.append((f"{b}/{r.parent.name}/{c}", ["backend/desync/gatesim.py", str(r.parent), "--power", "--corner", c],

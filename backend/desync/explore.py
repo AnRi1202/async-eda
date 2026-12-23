@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 import time
 from pathlib import Path
@@ -22,6 +23,7 @@ from async_eda.granularity import coarsen, cycle_bound, merge_for_cycle         
 from async_eda.minimize import Timing, cost, minimize, objective, predicted_cycle, size_direct   # noqa: E402
 from async_eda.regions import analyze, partition                                            # noqa: E402
 
+LARGEST = 1300                          # comparators up to which the control is minimised as well
 GREEDY = (2, 3, 4, 6, 8, 12, 16, 24, 32, 48)
 SLACK = (0.0, 0.02, 0.05, 0.1, 0.15, 0.2, 0.3, 0.5, 0.75, 1.0)
 
@@ -54,12 +56,13 @@ def main() -> int:
         timing = Timing(unit=d["unit"], base=ack, level=0.0, env=env, env_min=env, data={k: v / scale for k, v in coarse.items()},
                         arcs={(t.src, t.dst, t.tokens): ack for t in full.terms})
         begin = time.time()
-        direct, small = size_direct(full, timing, d["margin"]), minimize(full, timing, d["margin"])
+        direct = size_direct(full, timing, d["margin"])
+        small = minimize(full, timing, d["margin"]) if len(full.terms) <= LARGEST else None
         rows.append(dict(policy=policy, regions=len(groups), largest_bits=max(map(width, groups)),
                          bound=cycle_bound(coarse, ack, env)[0], direct_cycle=predicted_cycle(direct, timing),
-                         min_cycle=predicted_cycle(small, timing), direct=cost(direct), min=cost(small),
-                         direct_area=objective(direct), min_area=objective(small), seconds=time.time() - begin))
-        r = rows[-1]
+                         min_cycle=small and predicted_cycle(small, timing), direct=cost(direct), min=small and cost(small),
+                         direct_area=objective(direct), min_area=small and objective(small), seconds=time.time() - begin))
+        r = {k: math.nan if v is None else v for k, v in rows[-1].items()}
         print(f"{policy:7} {r['regions']:3} regions  bound {r['bound']:.2f}  direct {r['direct_cycle']:.2f}  "
               f"min {r['min_cycle']:.2f} ns  area {r['direct_area']:.0f} -> {r['min_area']:.0f}  {r['seconds']:.1f}s", flush=True)
     (a.run / "explore.json").write_text(json.dumps(dict(top=top, bits=width(design.registers), single=alone, ack=ack, rows=rows), indent=1))
