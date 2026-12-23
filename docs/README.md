@@ -5,6 +5,7 @@ Start with the [circuit workbench](https://anri1202.github.io/async-eda/#pipe3) 
 | Topic | English | 日本語 |
 | --- | --- | --- |
 | Run the converter and inspect a transaction | [Workbench guide](Workbench%20guide.md) | [はじめての非同期回路変換](はじめての非同期回路変換.md) |
+| Convert arbitrary RTL, choose regions, read the correctness conditions | [Desynchronising arbitrary RTL](Desynchronising%20arbitrary%20RTL.md) | [任意の同期 RTL の非同期化](任意の同期RTLの非同期化.md) |
 | Understand register regions, handshakes and timing constraints | [Bundled-data design decisions](Bundled-data%20design%20decisions.md) | [束データ方式の決定メモ](束データ方式%20決定メモ.md) |
 | Find implemented features, evidence and open work | [Development plan and results](Development%20plan%20and%20results.md) | [開発計画と実験経過](非同期EDAツール%20開発計画書.md) |
 | Route a design, size delay lines and read the SDF checks | [Sky130 timing and verification](Sky130%20timing%20and%20verification.md) | [開発計画のフェーズ3](非同期EDAツール%20開発計画書.md#フェーズ-3-の自動制約生成と配線後の遅延合わせ2026-12-07) |

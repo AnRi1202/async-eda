@@ -67,35 +67,31 @@ def network(words: dict, name: str) -> None:
 
 
 def ripple(words: dict, name: str) -> None:
-    """Same pipeline, three partitions: acknowledge ripple on the critical cycle."""
+    """The three-stage example under three partitions: the cycle that sets the period."""
     b = text(24, 28, words["title"], 15, anchor="start", weight="600")
-    rows = ((words["levels"], ("A", "B", "C", "D"), "D₍A→D₎ + 3a"), (words["timed"], ("A B C", "D"), "D₍A→D₎ + a"),
-            (words["single"], ("A B C D",), "D₍A→D₎"))
-    for k, (label, parts, cost) in enumerate(rows):
-        y = 62 + 112 * k
-        b += text(24, y + 32, label, 13, anchor="start", weight="600")
-        n, x0, width = len(parts), 200, 400
-        each = {4: 70, 2: 0, 1: 0}[n]
-        xs, ws = [], []
-        if n == 4:
-            xs, ws = [x0 + 110 * i for i in range(4)], [each] * 4
-        elif n == 2:
-            xs, ws = [x0, x0 + 330], [290, 70]
-        else:
-            xs, ws = [x0], [width]
-        for x, w, p in zip(xs, ws, parts):
-            b += box(x, y + 8, w, 40, p)
-        if n > 1:
-            b += (f'<path d="M{xs[0] + ws[0] / 2},{y + 8} C{xs[0] + ws[0] / 2 + 40},{y - 22} {xs[-1]},{y - 22} {xs[-1] + ws[-1] / 2},{y + 6}" '
-                  f'fill="none" stroke="{BLUE}" stroke-width="1.8" marker-end="url(#b)"/>')
-            for i in range(n - 1, 0, -1):
-                b += path(f"M{xs[i] + ws[i] / 2},{y + 48} v14 H{xs[i - 1] + ws[i - 1] - 14} v-12", ORANGE, "5 4")
-        else:
-            b += (f'<path d="M{x0 + 330},{y + 8} C{x0 + 330},{y - 24} {x0 + 70},{y - 24} {x0 + 70},{y + 6}" fill="none" stroke="{BLUE}" '
+    rows = ((words["levels"], [(200, 90, "A"), (355, 90, "B"), (510, 90, "C")], "3.6 + 0.9 + 0.9", "5.4 ns"),
+            (words["timed"], [(200, 245, "A, B"), (510, 90, "C")], "3.6 + 0.9", "4.5 ns"),
+            (words["single"], [(200, 400, "A, B, C")], "3.6", "3.6 ns"))
+    for k, (label, regions, terms, cost) in enumerate(rows):
+        y = 84 + 116 * k
+        b += text(24, y + 25, label, 13, anchor="start", weight="600")
+        for x, w, p in regions:
+            b += box(x, y, w, 40, p)
+        first, last = regions[0], regions[-1]
+        if len(regions) > 1:
+            x0, x1 = first[0] + first[1] / 2, last[0] + last[1] / 2
+            b += (f'<path d="M{x0},{y} C{x0 + 40},{y - 34} {x1 - 40},{y - 34} {x1},{y - 2}" fill="none" stroke="{BLUE}" '
                   f'stroke-width="1.8" marker-end="url(#b)"/>')
-        b += text(640, y + 26, words["cycle"], 11, MUTED, "start") + text(640, y + 46, cost, 14, anchor="start", weight="600")
+            for (xa, wa, _), (xb, wb, _) in zip(regions, regions[1:]):
+                b += path(f"M{xb + wb / 2 - 12},{y + 40} v16 H{xa + wa / 2 + 12} v-14", ORANGE, "5 4")
+                b += text((xa + wa / 2 + xb + wb / 2) / 2, y + 72, "0.9", 11.5, MUTED)
+        else:
+            b += (f'<path d="M530,{y} C520,{y - 34} 280,{y - 34} 270,{y - 2}" fill="none" stroke="{BLUE}" stroke-width="1.8" '
+                  f'marker-end="url(#b)"/>')
+        b += text(400, y - 30, "3.6", 11.5, MUTED)
+        b += text(640, y + 16, terms, 12, MUTED, "start") + text(640, y + 36, cost, 15, anchor="start", weight="600")
     b += path("M200,404 H234", BLUE) + text(242, 408, words["req"], 12, anchor="start")
-    b += path("M430,404 H464", ORANGE, "5 4") + text(472, 408, words["ack"], 12, anchor="start")
+    b += path("M450,404 H484", ORANGE, "5 4") + text(492, 408, words["ack"], 12, anchor="start")
     svg(name, 780, 426, b)
 
 
@@ -105,10 +101,10 @@ JA = dict(title="3 領域の制御網：A の値が B を飛び越えて C に�
 EN = dict(title="Control of three regions; a value of A also skips B and feeds C", reg="registers", pulse="capture", logic="logic", delay="delay",
           skip="skipping dependency A → C (data)", skipack="acknowledge C → A: A may not move on before C has captured",
           req="request (one token, delay line)", ack="acknowledge (no token)", data="data")
-JA2 = dict(title="領域の切り方と周期（A → D の依存がある 4 段）", levels="段ごとに分割", timed="timed で 2 領域", single="単一領域", cycle="周期の下界",
-           req="要求 A → D", ack="応答の連鎖（1 段ごとに遅延 a）")
-EN2 = dict(title="Partition and cycle time (four stages with a dependency A → D)", levels="one per stage", timed="timed, two regions",
-           single="one region", cycle="lower bound", req="request A → D", ack="chain of acknowledges, a per region")
+JA2 = dict(title="周期を決める閉路（1 トークンで 1 周するのにかかる時間 [ns]）", levels="段ごとに 3 領域", timed="A と B をまとめる", single="全部まとめる",
+           req="要求 A → C（遅延線 3.6 ns）", ack="応答（1 段 0.9 ns）")
+EN2 = dict(title="The cycle that sets the period (time for one token to go round, ns)", levels="one per stage", timed="A and B merged",
+           single="all merged", req="request A → C (delay line, 3.6 ns)", ack="acknowledge (0.9 ns each)")
 
 if __name__ == "__main__":
     network(JA, "領域と制御網.svg")

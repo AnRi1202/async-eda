@@ -51,7 +51,7 @@ def main() -> int:
         where = {r: i for i, g in enumerate(groups) for r in g}
         coarse = coarsen(need, {i: where[g[0]] for i, g in enumerate(finest)})
         full = build_network(design, groups, top)
-        timing = Timing(unit=d["unit"], base=ack, level=0.0, env=env, data={k: v / scale for k, v in coarse.items()},
+        timing = Timing(unit=d["unit"], base=ack, level=0.0, env=env, env_min=env, data={k: v / scale for k, v in coarse.items()},
                         arcs={(t.src, t.dst, t.tokens): ack for t in full.terms})
         begin = time.time()
         direct, small = size_direct(full, timing, d["margin"]), minimize(full, timing, d["margin"])

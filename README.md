@@ -37,7 +37,19 @@ PYTHONPATH=src python3 -m async_eda pipe3 examples/pipe3/pipe3.v \
   --out build/pipe3.json --async-verilog build/pipe3_async.v --delays 12 4
 ```
 
+### Any register dependencies
+
+`async_eda.convert` also handles values that skip stages, reconvergence and arbitrary feedback. It chooses the clocking regions, minimises their control network, checks a correctness certificate on the emitted Verilog and compares output tokens with the synchronous design.
+
+```sh
+PYTHONPATH=src python3 -m async_eda.convert fpadd benchmarks/rtl/fpadd.v --out build/convert/fpadd --check
+```
+
+[Desynchronising arbitrary RTL](docs/Desynchronising%20arbitrary%20RTL.md) explains the method with a worked example; the [paper draft](docs/paper) has the proofs and the routed results in sky130 and gf180.
+
 ## Supported designs and verification
+
+The limits below apply to the workbench and to `python3 -m async_eda`. `async_eda.convert` needs one clock and one reset; memories become flip-flops.
 
 The generator expects rising-edge `clk`, a common active-low asynchronous `rst_n`, and supported word-level combinational logic. Linear pipelines require balanced register depths and outputs driven by the final register stage. Feedback conversion uses a prepare/commit bank. Autonomous feedback additionally requires a scalar step-enable output and a successful Yosys proof that disabled steps hold all state.
 
