@@ -17,7 +17,7 @@ import re
 import subprocess
 import sys
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -25,7 +25,7 @@ sys.path[:0] = [str(ROOT / "src"), str(Path(__file__).resolve().parent)]
 from async_eda.certify import certify                                     # noqa: E402
 from async_eda.desync import JOIN, SINK, Network, build_network, emit     # noqa: E402
 from async_eda.marked_graph import Edge, cycle_time, longest              # noqa: E402
-from async_eda.minimize import Timing, cost, minimize, separation, size_direct   # noqa: E402
+from async_eda.minimize import Timing, cost, minimize, refine, separation, size_direct   # noqa: E402
 from async_eda.regions import IN, OUT, analyze, normalize, partition      # noqa: E402
 from designs import IMAGE, benches, fetch                                 # noqa: E402
 
@@ -47,12 +47,13 @@ class Platform:
 
 
 _GF = f"{FLOW}/platforms/gf180/lib/gf180mcu_fd_sc_mcu9t5v0__"
+PLAIN_UNIT = dict(sky130hd=0.25, gf180=0.6)           # coarse single-cell lines (--plain-delay)
 PLATFORMS = {
     "sky130hd": Platform("sky130hd", "sky130hd", f"{FLOW}/platforms/sky130hd/lib/sky130_fd_sc_hd__tt_025C_1v80.lib",
-                         {}, "X", ("A", "B"), "B", 0.36, 0.75),
+                         {}, "X", ("A", "B"), "B", 0.09, 0.75),
     "gf180": Platform("gf180", "gf180", _GF + "tt_025C_5v00.lib.gz",
                       dict(ss=_GF + "ss_125C_4v50.lib.gz", ff=_GF + "ff_n40C_5v50.lib.gz"),
-                      "Z", ("A1", "A2"), "A2", 0.45, 0.9, ("CORNER=TC", "PWR_NETS_VOLTAGES=", "GND_NETS_VOLTAGES=")),
+                      "Z", ("A1", "A2"), "A2", 0.175, 0.9, ("CORNER=TC", "PWR_NETS_VOLTAGES=", "GND_NETS_VOLTAGES=")),
 }
 
 
@@ -76,7 +77,7 @@ def inside(p: Path) -> str:
 def orfs(plat: Platform, top: str, nick: str, variant: str, files: list[Path], sdc: Path, util: int,
          stage: str, log: Path, threads: int) -> Path:
     base = f"/work/build/orfs/{{}}/{plat.name}/{nick}/{variant}"
-    target = dict(synth="synth", finish=base.format("logs") + "/6_report.log")[stage]
+    target = dict(synth="synth", cts="cts", finish=base.format("logs") + "/6_report.log")[stage]
     docker(["make", "-C", FLOW, "DESIGN_CONFIG=/work/backend/desync/config.mk", "WORK_HOME=/work/build/orfs",
             f"PLATFORM={plat.name}", f"DESIGN_NAME={top}", f"DESIGN_NICKNAME={nick}", f"FLOW_VARIANT={variant}",
             "VERILOG_FILES=" + " ".join(inside(f) for f in files), f"SDC_FILE={inside(sdc)}",
@@ -144,7 +145,8 @@ def queries(plat: Platform, net: Network, module: dict, period: float, sdc: Path
             taps = sorted(order[t.src])
             k = taps.index(t.buffers)
             seg = t.buffers - (taps[k - 1] if k else 0)
-            spec += f" -through [get_pins u_dly_{t.src}_{k}.stage*{seg - 1}*.u_dly/{plat.out}]"
+            seg = seg // 6 + seg % 6 if plat.unit < 0.2 else seg        # cells in delay_line_mixed.v
+            spec += f" -through [get_pins u_dly_{t.src}_{k}.stage?{seg - 1}?.*u_dly/{plat.out}]"
         arcs.append(("term", t))
         specs.append(f"{spec} -to {fire(t.dst)}")
     if SINK in net.nodes:
@@ -177,12 +179,14 @@ def queries(plat: Platform, net: Network, module: dict, period: float, sdc: Path
 
 
 def measure(plat: Platform, net: Network, module: dict, period: float, results: Path, out: Path, *,
-            lib: str | None = None, synth: bool = False, netlist: bool = False) -> dict:
+            lib: str | None = None, stage: str = "finish", netlist: bool = False) -> dict:
     out.mkdir(parents=True, exist_ok=True)
     arcs = queries(plat, net, module, period, out / "measure.sdc", out / "plan.tcl")
-    env = dict(LIB=lib or plat.lib, ODB=inside(results / ("1_synth.odb" if synth else "6_final.odb")),
+    env = dict(LIB=lib or plat.lib, ODB=inside(results / dict(synth="1_synth.odb", cts="4_cts.odb", finish="6_final.odb")[stage]),
                SDC=inside(out / "measure.sdc"), PLAN=inside(out / "plan.tcl"), PERIOD=str(period), OUT=inside(out))
-    if not synth:
+    if stage == "cts":
+        env.update(PLACED=f"{FLOW}/platforms/{plat.name}/setRC.tcl", METAL_OPTION="5LM_1TM", CORNER="TC")
+    if stage == "finish":
         cut_spef(plat, results / "6_final.spef", out / "cut.spef")
         env["SPEF"] = inside(out / "cut.spef")
     if netlist:
@@ -191,6 +195,11 @@ def measure(plat: Platform, net: Network, module: dict, period: float, results: 
     if netlist:
         merge_sdf(out / "cut.sdf", out / "final.sdf")
     number = lambda s: float(s) if s not in ("", "INF") else None
+    # Arcs end at the inputs of a click gate; its own delay comes from the twin that drives the net.
+    fire = {}
+    for name, body in re.findall(r"\(INSTANCE u_ctl_(\w+?)\\?\.u_root\)(.*?)\n \)", (out / "cut.sdf").read_text(), re.S):
+        values = [float(v) for v in re.findall(r":([\d.]+):", " ".join(re.findall(r"IOPATH.*", body)))]
+        fire[name] = (min(values), max(values))
     m: dict = dict(required={}, hold={}, term=[], own={}, go={}, summary={})
     known = {str(n): n for n in [*net.nodes, IN, OUT]}
     with (out / "data.tsv").open() as f:
@@ -202,6 +211,9 @@ def measure(plat: Platform, net: Network, module: dict, period: float, results: 
             pair = (number(r["min"]), number(r["max"]))
             if pair[0] is None:
                 raise ValueError(f"no timing path for {kind} {what}; see {out}")
+            if kind == "term" or kind == "go":
+                gate = fire[str(what.dst if kind == "term" else what)]
+                pair = (pair[0] + gate[0], pair[1] + gate[1])
             if kind == "term":
                 m["term"].append(pair)
             elif kind in ("own", "go"):
@@ -211,6 +223,7 @@ def measure(plat: Platform, net: Network, module: dict, period: float, results: 
     for line in (out / "summary.tsv").read_text().splitlines():
         k, v = line.split("\t")
         m["summary"][k] = float(v)
+    m["fire"] = {n: fire[str(n)] for n in net.nodes}
     return m
 
 
@@ -245,19 +258,19 @@ def signoff(net: Network, m: dict) -> dict:
     for n in net.nodes:
         loop = [longest(edges, n)[n][1]] if n in tables else [None]
         if loop[0] is not None:
-            hazard.append((n, loop[0] - m["own"][n][1]))
+            hazard.append((n, loop[0] - m["fire"][n][0] - m["own"][n][1]))
     reset = None
     if m["go"] and m["required"].get(("rst_n", "any")) is not None:
         reset = min(p[0] for p in m["go"].values()) - m["required"]["rst_n", "any"]
     return dict(rows=rows, margin=min((r[3] for r in rows), default=math.inf), hold=min((h[1] for h in hold), default=math.inf),
                 hazard=min((h[1] for h in hazard), default=math.inf), reset=reset,
-                pulse=min(p[0] for p in m["own"].values()), cycle=cycle_time(graph(net, m, 1))[0])
+                pulse=min(p[0] + m["fire"][n][0] for n, p in m["own"].items()), cycle=cycle_time(graph(net, m, 1))[0])
 
 
 def to_timing(plat: Platform, net: Network, m: dict, old: Timing) -> Timing:
     """Feed measured arcs back; the buffer delay is the observed average."""
     t = Timing(unit=old.unit, base=old.base, ack=old.ack, level=old.level, default_data=0.05)
-    long = [(p[0], x.buffers) for x, p in zip(net.terms, m["term"]) if x.buffers >= 4]
+    long = [(p[0], x.buffers) for x, p in zip(net.terms, m["term"]) if x.buffers * old.unit > 0.9]
     if long:
         t.unit = min((v - old.base) / n for v, n in long)
         t.unit = max(0.6 * old.unit, min(1.5 * old.unit, t.unit))
@@ -274,10 +287,13 @@ def run_async(a, bench, plat: Platform, work: Path, source: Path) -> dict:
     design = analyze(module)
     period = a.period or bench.period[plat.name]
     full = build_network(design, partition(design, a.policy, a.regions), bench.top)
-    cells = [ROOT / "cells" / plat.cells / f for f in ("click_node.v", "delay_line.v")]
+    if a.plain_delay:
+        plat = replace(plat, unit=PLAIN_UNIT[plat.name])
+    full.go_buffers = math.ceil(3.0 / plat.unit)
+    cells = [ROOT / "cells" / plat.cells / f for f in ("click_node.v", "delay_line.v" if a.plain_delay else "delay_line_mixed.v")]
     nick = f"{a.bench}_{work.name}"
     shape = (lambda t: size_direct(full, t, a.margin)) if a.mode == "direct" else (
-        lambda t: minimize(full, t, a.margin))
+        lambda t: refine(minimize(full, t, a.margin), full, t, a.margin))
     timing = Timing(unit=plat.unit, base=plat.base, default_data=0.6 * period)
     top = bench.top + "_async"
 
@@ -294,31 +310,37 @@ def run_async(a, bench, plat: Platform, work: Path, source: Path) -> dict:
     history = []
     direct = size_direct(full, timing, a.margin)
     d, res = build(direct, "synth", "synth")
-    first = measure(plat, direct, module, period, res, d / "sta", synth=True)
-    timing = to_timing(plat, direct, first, timing)
+    timing = to_timing(plat, direct, measure(plat, direct, module, period, res, d / "sta", stage="synth"), timing)
     net = shape(timing)
-    extra = 0.0
-    for attempt in range(1, a.max_routes + 1):
-        d, res = build(net, f"r{attempt}", "finish")
-        m = measure(plat, net, module, period, res, d / "sta", netlist=True)
-        s = signoff(net, m)
-        ok = s["margin"] >= a.margin and s["hold"] >= 0 and s["hazard"] > 0 and (s["reset"] is None or s["reset"] >= 0)
-        history.append(dict(route=attempt, **cost(net), margin=s["margin"], hold=s["hold"], cycle=s["cycle"], ok=ok))
-        print(f"{a.bench} {work.name} r{attempt}: " + json.dumps(history[-1]) + f" reset={s['reset']} hazard={s['hazard']:.3f}",
-              flush=True)
-        if ok:
+    extra, closed = 0.0, False
+    for attempt in range(1, a.max_tries + 1):
+        # Placement and clock trees decide most of the timing, so close there first and then route.
+        for stage in ("cts", "finish"):
+            d, res = build(net, f"r{attempt}", stage)
+            m = measure(plat, net, module, period, res, d / f"sta_{stage}", stage=stage, netlist=stage == "finish")
+            s = signoff(net, m)
+            guard = 0.02 if stage == "cts" else 0.0
+            closed = (s["margin"] >= a.margin + guard and s["hold"] >= 0 and s["hazard"] > 0
+                      and (s["reset"] is None or s["reset"] >= 0))
+            history.append(dict(attempt=attempt, stage=stage, **cost(net), ok=closed,
+                                **{k: s[k] for k in ("margin", "hold", "hazard", "reset", "cycle")}))
+            print(f"{a.bench} {work.name}: " + json.dumps(history[-1]), flush=True)
+            if not closed:
+                break
+        if closed:
             break
         if s["reset"] is not None and s["reset"] < 0:
             full.go_buffers = net.go_buffers + math.ceil(-s["reset"] / plat.unit) + 1
-        extra = min(0.10, extra + 0.03)       # headroom for the next placement
+        extra = min(0.10, extra + 0.02)       # headroom for the next placement
         measured = to_timing(plat, net, m, timing)
         measured.data = {k: v * (1 + extra) for k, v in measured.data.items()}
         for k, v in timing.arcs.items():
             measured.arcs.setdefault(k, v)
         timing = measured
         net = shape(timing)
-    else:
-        raise RuntimeError(f"no closure after {a.max_routes} routes: {history}")
+    if not closed:
+        raise RuntimeError(f"no closure after {a.max_tries} attempts: {history}")
+    (d / "sta").exists() or (d / "sta_finish").rename(d / "sta")
     corners = {}
     for name, lib in plat.corners.items():
         mc = measure(plat, net, module, period * 3, res, d / f"sta_{name}", lib=lib, netlist=True)
@@ -366,15 +388,16 @@ def main() -> int:
     ap.add_argument("--sync", action="store_true", help="route the synchronous reference instead")
     ap.add_argument("--margin", type=float, default=0.20)
     ap.add_argument("--hold-credit", type=float, default=0.3)
+    ap.add_argument("--plain-delay", action="store_true", help="single-cell delay lines, no fine steps or balancing")
     ap.add_argument("--period", type=float)
     ap.add_argument("--util", type=int)
-    ap.add_argument("--max-routes", type=int, default=5)
+    ap.add_argument("--max-tries", type=int, default=8)
     ap.add_argument("--threads", type=int, default=2)
     a = ap.parse_args()
     fetch()
     bench, plat = benches()[a.bench], PLATFORMS[a.platform]
     base = ROOT / "build/desync" / plat.name / a.bench
-    tag = "sync" if a.sync else f"{a.policy}{a.regions or ''}_{a.mode}"
+    tag = "sync" if a.sync else f"{a.policy}{a.regions or ''}_{a.mode}" + ("_plain" if a.plain_delay else "")
     work = base / tag
     begin = time.time()
     source = normalize(bench.files, bench.top, base / tag / "rtl", **bench.options)

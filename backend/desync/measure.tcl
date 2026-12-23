@@ -32,7 +32,12 @@ foreach root [$block getInsts] {
     }
 }
 read_sdc $::env(SDC)
-if {[info exists ::env(SPEF)]} { read_spef $::env(SPEF) }
+if {[info exists ::env(SPEF)]} {
+    read_spef $::env(SPEF)
+} elseif {[info exists ::env(PLACED)]} {
+    source $::env(PLACED)
+    estimate_parasitics -placement
+}
 source $::env(PLAN)
 with_output_to_variable disabled { report_disabled_edges }
 if {[regexp -line {^.*loop$} $disabled hit]} { error "timing loop outside the click gates: $hit" }
@@ -87,6 +92,4 @@ foreach inst [$block getInsts] {
 puts $f "area_um2\t$area\ncontrol_um2\t$ctl\ndelay_um2\t$dly\ncells\t$cells"
 foreach side {max min} { puts $f "wns_$side\t[expr {[sta::worst_slack_cmd $side] * 1e9}]" }
 close $f
-if {[info exists ::env(NETLIST)]} {
-    write_sdf -include_typ $out/cut.sdf
-}
+write_sdf -include_typ $out/cut.sdf

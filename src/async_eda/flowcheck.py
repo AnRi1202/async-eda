@@ -77,7 +77,9 @@ def run_iverilog(sources: Iterable[str | Path], out_dir: str | Path, tag: str,
     if top:
         cmd += ["-s", top]
     cmd += [str(Path(s).resolve()) for s in sources]
-    subprocess.run(cmd, check=True, capture_output=True, text=True)
+    built = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    if built.returncode:
+        raise RuntimeError("iverilog: " + "\n".join(built.stdout.splitlines()[:8]))
     result = subprocess.run([runtime, "-n", str(vvp.resolve()), f"+log={log.resolve()}", *plusargs],
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, cwd=out)
     if transcript:

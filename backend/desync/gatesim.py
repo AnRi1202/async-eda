@@ -37,6 +37,9 @@ def liberty_models(plat, out: Path) -> Path:
     text = []
     for name, ports, body in re.findall(r"^module (\S+?)\((.*?)\);\n(.*?)^endmodule", raw.read_text(), re.M | re.S):
         decl = "".join(f"  {d} {p};\n" for d, p in re.findall(r"^\s*(input|output) (\w+);", body, re.M))
+        if not decl:
+            text.append(f"module {name} (); endmodule\n")      # fillers and end caps
+            continue
         names = [p.strip() for p in ports.split(",")]
         text.append(f"module {name}__f({ports});\n{body}endmodule\nmodule {name} ({ports});\n{decl}"
                     f"    {name}__f base ({', '.join(f'.{p}({p})' for p in names)});\nendmodule\n")
@@ -48,10 +51,27 @@ def _clamp(m: re.Match) -> str:
     return m[1] + "(" + ":".join(f"{max(0.0, float(m[i])):.3f}" for i in (2, 3, 4)) + ")"
 
 
+def _unconditional(text: str) -> str:
+    """Drop state-dependent refinements; the models carry one path per pin pair and check."""
+    text = re.sub(r"\(COND [^()]*(\((?:pos|neg)edge \w+\))\)", r"\1", text)
+    text = re.sub(r"^ *\(PERIOD .*\n", "", text, flags=re.M)
+    out = []
+    for cell in re.split(r"(?=^ \(CELL$)", text, flags=re.M):
+        plain = set(re.findall(r"^ *\(IOPATH (\S+ \S+)", re.sub(r"\(COND [^\n]*\n *\(IOPATH.*", "", cell), re.M))
+        def keep(m: re.Match) -> str:
+            if m[2] in plain:
+                return ""
+            plain.add(m[2])
+            return f"    {m[1]}\n"
+        out.append(re.sub(r"^ *\(COND [^\n]*\n *(\(IOPATH (\S+ \S+) .*\))\)\n", keep, cell, flags=re.M))
+    return "".join(out)
+
+
 def gate_sources(plat, sta: Path, sim: Path) -> tuple[list[Path], Path]:
     netlist, sdf = sanitize_for_iverilog(sta / "final.v", sta / "final.sdf", sim)
     # Icarus rejects a negative stand-alone limit; zero is the stricter (pessimistic) choice.
-    sdf.write_text(re.sub(r"(\((?:SETUP|HOLD|RECOVERY|REMOVAL) .*)\((-?[\d.]+):(-?[\d.]+):(-?[\d.]+)\)", _clamp, sdf.read_text()))
+    sdf.write_text(re.sub(r"(\((?:SETUP|HOLD|RECOVERY|REMOVAL) .*)\((-?[\d.]+):(-?[\d.]+):(-?[\d.]+)\)", _clamp,
+                          _unconditional(sdf.read_text())))
     if plat.name == "sky130hd":
         cells = add_specify_from_sdf(SKY / "sky130_fd_sc_hd.v", sdf, sim / "cells.v", checks=True)
         return [netlist, SKY / "primitives.v", cells], sdf

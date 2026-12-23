@@ -152,7 +152,7 @@ def prove(run: Path) -> dict:
         (work / "miter.json").write_text(json.dumps(miter(json.loads((work / "eq.json").read_text()))))
         run_yosys("read_json miter.json; hierarchy -top eq; techmap; opt -fast; dffunmap; aigmap; opt_clean; "
                   "write_aiger -zinit miter.aig", work)
-        text = subprocess.run(["timeout", "300", "yosys-abc", "-c", "read miter.aig; strash; scorr; pdr"], cwd=work, text=True,
+        text = subprocess.run(["timeout", "300", "yosys-abc", "-c", "read miter.aig; strash; pdr"], cwd=work, text=True,
                               stdout=subprocess.PIPE).stdout
         (work / "pdr.log").write_text(text)
         if "Property proved" in text:

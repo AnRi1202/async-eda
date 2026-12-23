@@ -21,7 +21,7 @@ sys.path[:0] = [str(ROOT / "src"), str(Path(__file__).resolve().parent)]
 from async_eda.certify import certify                                                          # noqa: E402
 from async_eda.desync import build_network, emit                                               # noqa: E402
 from async_eda.flowcheck import run_iverilog                                                   # noqa: E402
-from async_eda.minimize import Timing, cost, minimize, size_direct                             # noqa: E402
+from async_eda.minimize import Timing, cost, minimize, refine, size_direct                             # noqa: E402
 from async_eda.regions import analyze, normalize, partition                                    # noqa: E402
 from async_eda.testbench import async_bench, data_ports, agrees, random_vectors, source_bench, sync_bench, write_vectors   # noqa: E402
 from designs import benches, fetch                                                             # noqa: E402
@@ -49,9 +49,9 @@ def check(job: tuple[str, str, int]) -> list[dict]:
     same, known = agrees(orig, ref, sum(w for _, w in data_ports(module)[1]))
     full = build_network(design, partition(design, policy), bench.top)
     rng = random.Random(7)
-    timing = Timing(unit=0.4, base=0.8, default_data=3.0, data={d: rng.uniform(0.5, 6) for d in full.deps})
+    timing = Timing(unit=0.09, base=0.75, default_data=3.0, data={d: rng.uniform(0.5, 6) for d in full.deps})
     rows = []
-    for mode, net in (("direct", size_direct(full, timing, 0.2)), ("min", minimize(full, timing, 0.2))):
+    for mode, net in (("direct", size_direct(full, timing, 0.2)), ("min", refine(minimize(full, timing, 0.2), full, timing, 0.2))):
         rtl = emit(module, net, work / mode / f"{bench.top}_async.v")
         cert = certify(rtl, bench.top + "_async")
         sims = []

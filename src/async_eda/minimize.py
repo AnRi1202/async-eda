@@ -29,7 +29,7 @@ from .regions import IN, OUT
 @dataclass
 class Timing:
     """Arc and data delays in ns. Measured values override the parametric estimate."""
-    unit: float = 0.35                       # one delay buffer, minimum
+    unit: float = 0.09                       # one delay buffer, minimum
     base: float = 0.60                       # phase clk-to-q + comparator + AND, minimum
     ack: float = 0.60
     level: float = 0.10                      # one level of the AND tree
@@ -148,16 +148,130 @@ def minimize(net: Network, timing: Timing, margin: float, *, prune: bool = True,
                 net.terms.remove(mine[0])
                 net.ack_from = mine[0].src
     if borrow:
-        for t in sorted(net.terms, key=lambda t: -t.buffers):
-            low, high = (1 if t.src == t.dst else 0), t.buffers
-            while low < high:                      # feasibility is monotone in the buffer count
-                mid = (low + high) // 2
-                t.buffers = mid
-                if check.timing_ok(check.edges()):
-                    high = mid
-                else:
-                    low = mid + 1
-            t.buffers = high
+        _trim(net, timing, margin)
+    return net
+
+
+COMPARATOR = 15.0 / 1.7                 # cell area of XOR + AND over the area of one delay unit (sky130hd)
+
+
+def objective(net: Network, weight: float = COMPARATOR) -> float:
+    """Control area in delay units: tapped lines plus comparators with their AND gates."""
+    c = cost(net)
+    return c["buffers"] + weight * c["comparators"]
+
+
+def refine(net: Network, full: Network, timing: Timing, margin: float, *, effort: int = 4,
+           budget: int = 3_000_000) -> Network:
+    """Local search across the ridges that removal alone cannot cross.
+
+    A move drops one comparator, or adds one back from ``full``, lengthens other lines until every
+    dependency is covered again, and trims. It is kept when the network gets smaller and the
+    predicted cycle time does not exceed that of the directly sized network. ``budget`` bounds the
+    work on large networks (moves x comparators x sources).
+    """
+    if net.enable is not None:
+        return net
+    limit = predicted_cycle(size_direct(full, timing, margin), timing) + 1e-6
+    best, value = net, objective(net)
+    left = budget // (len(net.terms) * len({t.src for t in net.terms}))
+    for _ in range(effort):
+        improved = False
+        present = {(t.src, t.dst, t.tokens) for t in best.terms}
+        moves = [("drop", (t.src, t.dst, t.tokens)) for t in best.terms if (t.src, t.dst) != (OUT, SINK)]
+        moves += [("add", (t.src, t.dst, t.tokens)) for t in full.terms
+                  if (t.src, t.dst, t.tokens) not in present and t.dst in best.nodes and t.src in (*best.nodes, IN, OUT)]
+        for kind, key in moves[:max(0, left)]:
+            left -= 1
+            trial = copy.deepcopy(best)
+            if kind == "drop":
+                rest = [t for t in trial.terms if (t.src, t.dst, t.tokens) != key]
+                if len(rest) == len(trial.terms):
+                    continue                             # an earlier move already took it
+                trial.terms = rest
+            else:
+                if any((t.src, t.dst, t.tokens) == key for t in trial.terms):
+                    continue
+                trial.terms.append(Term(*key, int(key[0] == key[1])))
+            for fixed in _repairs(trial, timing, margin):
+                fixed = _trim(fixed, timing, margin)
+                now = objective(fixed)
+                if now < value - 1e-9 and predicted_cycle(fixed, timing) <= limit:
+                    best, value, improved = fixed, now, True
+        if not improved:
+            break
+    return best
+
+
+def _repairs(net: Network, timing: Timing, margin: float):
+    """Ways to cover the dependencies left open by a move: lengthen one line at a time, two policies."""
+    check = _Checker(net, timing, margin)
+    if not check.structure_ok() or not check.order_ok(check.edges()):
+        return
+    for shared in (True, False):
+        trial = copy.deepcopy(net)
+        check = _Checker(trial, timing, margin)
+        for _ in range(3 * len(trial.deps)):
+            edges = check.edges()
+            tables = {s: longest(edges, s) for s in check.by_source}
+            missing = [(check.slack(d, tables[d[0]]), str(d), d) for d in trial.deps]
+            worst = min(missing)
+            if worst[0] >= -1e-9:
+                yield trial
+                break
+            if worst[0] < -1e8:
+                break
+            short = max(1, -int(-(-worst[0] - 1e-9) // timing.unit))
+            line = defaultdict(int)
+            for t in trial.terms:
+                line[t.src] = max(line[t.src], t.buffers)
+            options = []
+            for t in _critical_terms(trial, timing, worst[2]):
+                growth = max(0, t.buffers + short - line[t.src])
+                options.append((growth if shared else 0, t.buffers == 0, -line[t.src], str((t.src, t.dst)), t))
+            if not options:
+                break
+            min(options, key=lambda o: o[:4])[-1].buffers += short
+
+
+def _critical_terms(net: Network, timing: Timing, dep: tuple) -> list[Term]:
+    """Comparators on a longest causal path of one dependency."""
+    edges = [(t.src, t.dst, t.tokens, timing.arc(t), t) for t in net.terms]
+    if net.ack_source is not None:
+        edges.append((net.ack_source, IN, 1, 0.0, None))
+    if SINK in net.nodes:
+        edges.append((SINK, OUT, 0, 0.0, None))
+    i, j = dep
+    table = longest([Edge(*e[:4]) for e in edges], i)
+    row = table.get(j, [None, None])
+    k = 0 if i == IN else 1 if i == j else max((x for x in (0, 1) if row[x] is not None), key=lambda x: row[x], default=None)
+    if k is None or row[k] is None:
+        return []
+    found, v = [], j
+    while (v, k) != (i, 0):
+        for a, b, tok, d, t in edges:
+            if b == v and tok <= k and table[a][k - tok] is not None and abs(table[a][k - tok] + d - table[v][k]) < 1e-9:
+                if t is not None:
+                    found.append(t)
+                v, k = a, k - tok
+                break
+        else:
+            return found
+    return found
+
+
+def _trim(net: Network, timing: Timing, margin: float) -> Network:
+    check = _Checker(net, timing, margin)
+    for t in sorted(net.terms, key=lambda t: -t.buffers):
+        low, high = (1 if t.src == t.dst else 0), t.buffers
+        while low < high:                          # feasibility is monotone in the buffer count
+            mid = (low + high) // 2
+            t.buffers = mid
+            if check.timing_ok(check.edges()):
+                high = mid
+            else:
+                low = mid + 1
+        t.buffers = high
     return net
 
 
