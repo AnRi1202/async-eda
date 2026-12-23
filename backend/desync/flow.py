@@ -44,6 +44,7 @@ class Platform:
     cmp_phase: str           # comparator pin tied to the node's own phase
     unit: float
     base: float
+    handshake: float             # budget of a phase from its register to a port
     flags: tuple[str, ...] = ()
 
 
@@ -51,10 +52,10 @@ _GF = f"{FLOW}/platforms/gf180/lib/gf180mcu_fd_sc_mcu9t5v0__"
 PLAIN_UNIT = dict(sky130hd=0.25, gf180=0.6)           # coarse single-cell lines (--plain-delay)
 PLATFORMS = {
     "sky130hd": Platform("sky130hd", "sky130hd", f"{FLOW}/platforms/sky130hd/lib/sky130_fd_sc_hd__tt_025C_1v80.lib",
-                         {}, "X", ("A", "B"), "B", 0.09, 0.75),
+                         {}, "X", ("A", "B"), "B", 0.09, 0.75, 0.65),
     "gf180": Platform("gf180", "gf180", _GF + "tt_025C_5v00.lib.gz",
                       dict(ss=_GF + "ss_125C_4v50.lib.gz", ff=_GF + "ff_n40C_5v50.lib.gz"),
-                      "Z", ("A1", "A2"), "A2", 0.175, 0.9, ("CORNER=TC", "PWR_NETS_VOLTAGES=", "GND_NETS_VOLTAGES=")),
+                      "Z", ("A1", "A2"), "A2", 0.175, 0.9, 1.1, ("CORNER=TC", "PWR_NETS_VOLTAGES=", "GND_NETS_VOLTAGES=")),
 }
 
 
@@ -103,6 +104,12 @@ def place_sdc(plat: Platform, net: Network, period: float, credit: float, path: 
         for i, j in net.deps:
             if i != j and i != IN and j != OUT:
                 lines.append(f"set_min_delay {-credit} -from [get_clocks ck_{i}] -to [get_clocks ck_{j}]")
+    # An unconstrained handshake output gets the smallest and slowest buffer. An output is held until
+    # its acknowledge returns, so the handshake has to fit into the budget of the output data as well.
+    if any(n == SINK for n in net.nodes):
+        lines.append(f"set_output_delay {plat.handshake} -clock ck_io [all_outputs]")
+        lines.append("set_output_delay 0 -clock ck_io [get_ports hs_*_o]")
+    lines.append(f"set_max_delay {plat.handshake} -ignore_clock_latency -to [get_ports hs_*_o]")
     path.write_text("\n".join(lines) + "\n")
 
 
