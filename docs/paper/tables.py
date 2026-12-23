@@ -112,7 +112,7 @@ def main() -> None:
     size = {r["bench"]: r for r in designs}
     for b, title in names.items():
         mine = [r for r in parts if r["bench"] == b]
-        if not mine:
+        if not mine or b not in size:
             continue
         one = float(next(r for r in mine if r["policy"] == "single")["direct_cycle_ns"])
         cell = lambda r: [r["regions"], f"{float(r['direct_cycle_ns']) / one:.2f}"]

@@ -73,10 +73,10 @@ def run_row(d: Path) -> dict | None:
 def designs() -> list[dict]:
     rows = []
     for b in ORDER:
-        found = sorted(RUNS.glob(f"*/{b}/*/rtl/*_norm.json")) + sorted(RUNS.glob(f"rtl/{b}_*/*_norm.json"))
+        top = benches()[b].top
+        found = sorted(RUNS.glob(f"*/{b}/*/rtl/{top}_norm.json")) + sorted(RUNS.glob(f"rtl/{b}_*/{top}_norm.json"))
         if not found:
             continue
-        top = benches()[b].top
         d = analyze(json.loads(found[0].read_text())["modules"][top + "_sync"])
         row = dict(bench=b, registers=len(d.registers), bits=sum(r.width for r in d.registers.values()))
         for p in ("scc", "level"):
