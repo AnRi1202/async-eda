@@ -31,6 +31,16 @@ class ConvertTest(unittest.TestCase):
         self.assertEqual(code, 0, text)
         self.assertIn("live, one-bounded, ordered", text)
 
+    def test_include_directory(self):
+        with tempfile.TemporaryDirectory(dir=ROOT / "build") as tmp:
+            (Path(tmp) / "inc").mkdir()
+            (Path(tmp) / "inc/width.vh").write_text("localparam W = 8;\n")
+            (Path(tmp) / "t.v").write_text(
+                "module t(input clk, input rst_n, input [7:0] a_i, output reg [7:0] y_o);\n`include \"width.vh\"\n"
+                "always @(posedge clk or negedge rst_n) if (!rst_n) y_o <= 0; else y_o <= a_i + W;\nendmodule\n")
+            code, text = self.run_cli("t", f"{tmp}/t.v", "--include", f"{tmp}/inc")
+            self.assertEqual(code, 0, text)
+
 
 if __name__ == "__main__":
     unittest.main()

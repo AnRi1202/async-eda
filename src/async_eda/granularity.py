@@ -78,6 +78,9 @@ def _contract(need: Need, a, b) -> dict:
     return {v: min(comp) for v in comp}
 
 
+LARGE, SAMPLE = 100, 6        # beyond this many regions, look at a sample of the candidates only
+
+
 def merge_for_cycle(design: Design, groups: list[list[str]], need: Need, ack: float, target: float,
                     env: tuple[float, float] = (0.0, 0.0), *, tries: int = 16, seed: int = 1,
                     ) -> tuple[list[list[str]], list[tuple[int, float]]]:
@@ -85,9 +88,11 @@ def merge_for_cycle(design: Design, groups: list[list[str]], need: Need, ack: fl
 
     A merge can lengthen another cycle, so the descent is repeated with perturbed choices and the
     result with the most regions is kept. Returns the regions in topological order and the trace
-    [(regions, cycle), ...] of the chosen descent.
+    [(regions, cycle), ...] of the chosen descent. Large designs start with coarser steps, which
+    merge a quarter of the critical cycle at once, and are repeated less often.
     """
     rng, best = random.Random(seed), None
+    tries = max(1, tries * LARGE // len(groups)) if len(groups) > LARGE else tries
     for k in range(tries):
         noise = (lambda: 1.0) if k == 0 else (lambda: 1 + rng.random() * 0.2)
         parts, trace = _descend(design, groups, need, ack, target, env, noise)
@@ -97,6 +102,13 @@ def merge_for_cycle(design: Design, groups: list[list[str]], need: Need, ack: fl
         if len(trace) == 1:
             break
     return best[1], best[2]
+
+
+def _absorb(member: dict, size: dict, where: dict) -> None:
+    for v, root in where.items():
+        if v != root:
+            member[root] += member.pop(v)
+            size[root] += size.pop(v)
 
 
 def _descend(design, groups, need, ack, target, env, noise):
@@ -112,8 +124,18 @@ def _descend(design, groups, need, ack, target, env, noise):
         if not pairs:                             # only merging the input readers removes their join
             readers = {j for i, j in need if i == IN and j != OUT}
             pairs = {(a, b) for a in readers & set(visited) for b in readers if a != b}
-        best = None
-        for a, b in sorted(pairs):
+        best, candidates = None, sorted(pairs)
+        if len(member) > LARGE and len(candidates) > SAMPLE:
+            if bound > 1.5 * target:
+                for a, b in candidates[::4]:
+                    where = _contract(need, a, b) if a in member and b in member else {}
+                    need = coarsen(need, where)
+                    _absorb(member, size, where)
+                bound, critical = cycle_time(dependency_graph(need, ack, env, join=True))
+                trace.append((len(member), bound))
+                continue
+            candidates = candidates[::-(-len(candidates) // SAMPLE)]
+        for a, b in candidates:
             where, scale = _contract(need, a, b), noise()
             coarse = coarsen(need, where)
             value, cycle = cycle_time(dependency_graph(coarse, ack, env, join=True), stop=best[0][0] / scale if best else math.inf)
@@ -123,11 +145,7 @@ def _descend(design, groups, need, ack, target, env, noise):
         if best is None:
             break                                 # a self loop or the environment sets the pace
         _, where, need, bound, critical = best
-        root = min(where)
-        for v in where:
-            if v != root:
-                member[root] += member.pop(v)
-                size[root] += size.pop(v)
+        _absorb(member, size, where)
         trace.append((len(member), bound))
     succ = defaultdict(set)
     for i, j in need:

@@ -363,7 +363,9 @@ def run_async(a, bench, plat: Platform, work: Path, source: Path) -> dict:
     net = shape(timing)
     extra, closed = 0.0, False
     trimmed, good = False, None                # good: a network that closed, while a shorter one is tried
-    for attempt in range(1, a.max_tries + 1):
+    for attempt in range(1, a.max_tries + 2):  # the last round only routes a network that is known to close
+        if attempt > a.max_tries and not (good and good[0] is net):
+            break
         # Placement and clock trees decide most of the timing, so close there first and then route.
         shorter, tag = None, f"r{attempt}"
         if good and good[0] is net:
@@ -404,6 +406,8 @@ def run_async(a, bench, plat: Platform, work: Path, source: Path) -> dict:
         extra = min(0.10, extra + 0.02)       # headroom for the next placement
         measured = to_timing(plat, net, m, timing)
         measured.data = {k: v * (1 + extra) for k, v in measured.data.items()}
+        if attempt >= 3:                       # do not alternate between two networks: keep what earlier layouts needed
+            measured.data = {k: max(v, timing.data.get(k, 0.0)) for k, v in measured.data.items()}
         for k, v in timing.arcs.items():
             measured.arcs.setdefault(k, v)
         timing = measured

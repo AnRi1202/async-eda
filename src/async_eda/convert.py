@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from pathlib import Path
 
 from .certify import certify
@@ -67,7 +68,15 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--check", action="store_true", help="simulate against the reference")
     ap.add_argument("--vectors", type=int, default=300)
     a = ap.parse_args(argv)
-    norm = normalize(a.sources, a.top, a.out, clock=a.clock, reset=a.reset, reset_low=a.reset_low, includes=a.include,
+    try:
+        return convert(a)
+    except ValueError as e:                    # unsupported RTL: the message says what and where
+        print(f"async_eda.convert: {e}", file=sys.stderr)
+        return 2
+
+
+def convert(a: argparse.Namespace) -> int:
+    norm = normalize(a.sources, a.top, a.out, clock=a.clock, reset=a.reset, reset_low=a.reset_low, includes=[i.resolve() for i in a.include],
                      params={k: int(v) for k, v in (p.split("=") for p in a.param)})
     module = json.loads(norm.read_text())["modules"][f"{a.top}_sync"]
     design = analyze(module)

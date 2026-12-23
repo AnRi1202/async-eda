@@ -107,7 +107,10 @@ def normalize(sources: Iterable[str | Path], top: str, out_dir: str | Path, *, c
     """Write <top>_norm.json and <top>_sync.v with ports clk and rst_n; return the JSON path."""
     out = Path(out_dir).resolve()
     out.mkdir(parents=True, exist_ok=True)
-    flags = "".join(f' -I"{Path(i).resolve()}"' for i in includes) + "".join(f" -D{d}" for d in defines)
+    folders = [str(Path(i).resolve()) for i in includes]
+    if any(c.isspace() for f in folders for c in f):
+        raise ValueError("yosys cannot read include directories with spaces in their path")
+    flags = "".join(f" -I{f}" for f in folders)               # yosys would take quotes as part of the name + "".join(f" -D{d}" for d in defines)
     reads = " ".join(f'"{Path(s).resolve()}"' for s in sources)
     chparam = "".join(f" -chparam {k} {v}" for k, v in (params or {}).items())
     run_yosys(f"read_verilog -sv{flags} {reads}; hierarchy -check -top {top}{chparam}; proc; flatten; "
@@ -149,7 +152,7 @@ def normalize(sources: Iterable[str | Path], top: str, out_dir: str | Path, *, c
                 levels.add(_const(c, pol))
     (out / "inferred.json").unlink()
     if len(levels) != 1:
-        raise ValueError("the reset polarity is ambiguous; pass reset_low explicitly")
+        raise ValueError("the reset polarity is ambiguous; pass reset_low explicitly (--reset-low or --no-reset-low)")
     active = levels.pop()
 
     init: dict[int, str] = {}
