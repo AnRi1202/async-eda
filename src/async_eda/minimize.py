@@ -36,7 +36,8 @@ class Timing:
     default_data: float = 2.0
     data: dict[tuple, float] = field(default_factory=dict)      # (i, j) -> required separation
     arcs: dict[tuple, float] = field(default_factory=dict)      # (src, dst, tokens) -> min without buffers
-    env: tuple[float, float] = (0.0, 0.0)    # response of the environment (cycle time only, never relied upon)
+    env: tuple[float, float] = (0.0, 0.0)    # typical response at the input and at the output, for the cycle time
+    env_min: tuple[float, float] = (0.0, 0.0)          # what the circuit guarantees by itself: phase register to port
 
     def required(self, dep: tuple) -> float:
         return self.data.get(dep, self.default_data)
@@ -72,7 +73,7 @@ class _Checker:
     def edges(self) -> list[Edge]:
         # Fan-in shrinks as comparators go. Delays use the smallest AND tree, so
         # that no later removal invalidates an earlier decision.
-        return self.net.edges(lambda t: self.timing.arc(t))
+        return self.net.edges(lambda t: self.timing.arc(t), self.timing.env_min)
 
     def slack(self, dep, table) -> float:
         got = separation([], dep, table)
@@ -250,9 +251,9 @@ def _critical_terms(net: Network, timing: Timing, dep: tuple) -> list[Term]:
     """Comparators on a longest causal path of one dependency."""
     edges = [(t.src, t.dst, t.tokens, timing.arc(t), t) for t in net.terms]
     if net.ack_source is not None:
-        edges.append((net.ack_source, IN, 1, 0.0, None))
+        edges.append((net.ack_source, IN, 1, timing.env_min[0], None))
     if SINK in net.nodes:
-        edges.append((SINK, OUT, 0, 0.0, None))
+        edges.append((SINK, OUT, 0, timing.env_min[1], None))
     i, j = dep
     table = longest([Edge(*e[:4]) for e in edges], i)
     row = table.get(j, [None, None])

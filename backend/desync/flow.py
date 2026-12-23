@@ -291,6 +291,7 @@ def to_timing(plat: Platform, net: Network, m: dict, old: Timing) -> Timing:
     """Feed measured arcs back, split into the delay line and the fixed rest."""
     t = Timing(unit=old.unit, base=old.base, ack=old.ack, level=old.level, default_data=0.05)
     t.env = latency(net, m)[1]
+    t.env_min = tuple(m[k][0] if k in m else 0.0 for k in ("in", "out"))
     used = [(d, x.buffers) for d, x in zip(m["lines"], net.terms) if x.buffers >= 6]
     if used:
         t.unit = sum(d for d, _ in used) / sum(n for _, n in used)
