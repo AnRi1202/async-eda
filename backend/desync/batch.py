@@ -1,6 +1,6 @@
 """Run many flow.py / gatesim.py jobs side by side, resuming where an earlier batch stopped.
 
-  /usr/bin/python3 backend/desync/batch.py --platform sky130hd --set sync|main|ablation|dse|plain|sim [--jobs 3] [bench ...]
+  /usr/bin/python3 backend/desync/batch.py --platform sky130hd --set sync|main|ablation|dse|plain|sim|lec [--jobs 3] [bench ...]
 """
 
 from __future__ import annotations
@@ -45,7 +45,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("bench", nargs="*")
     ap.add_argument("--platform", default="sky130hd")
-    ap.add_argument("--set", default="sync", choices=(*VARIANTS, "sim"))
+    ap.add_argument("--set", default="sync", choices=(*VARIANTS, "sim", "lec"))
     ap.add_argument("--jobs", type=int, default=3)
     ap.add_argument("--threads", type=int, default=1)
     ap.add_argument("--only", nargs="*", help="restrict to these variants")
@@ -54,8 +54,15 @@ def main() -> int:
     base = ROOT / "build/desync" / a.platform
     jobs = []
     for b in a.bench or benches():
+        if a.set == "lec":
+            jobs += [(f"{b}/{r.parent.name}/lec", ["backend/desync/lec.py", str(r.parent), "--mutants", "5"],
+                      r.parent / "lec.json", r.parent / "lec.log")
+                     for r in sorted((base / b).glob("*/result.json")) if not r.parent.name.endswith("_cts")]
+            continue
         if a.set == "sim":
             for r in sorted((base / b).glob("*/result.json")):
+                if r.parent.name.endswith("_cts"):
+                    continue
                 for c in a.corners:
                     jobs.append((f"{b}/{r.parent.name}/{c}", ["backend/desync/gatesim.py", str(r.parent), "--power", "--corner", c],
                                  r.parent / f"sim_{c}.json", r.parent / f"sim_{c}.log"))

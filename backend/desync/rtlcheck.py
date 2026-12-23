@@ -21,6 +21,7 @@ sys.path[:0] = [str(ROOT / "src"), str(Path(__file__).resolve().parent)]
 from async_eda.certify import certify                                                          # noqa: E402
 from async_eda.desync import build_network, emit                                               # noqa: E402
 from async_eda.flowcheck import run_iverilog                                                   # noqa: E402
+from async_eda.granularity import merge_for_cycle                      # noqa: E402
 from async_eda.minimize import Timing, cost, minimize, refine, size_direct                             # noqa: E402
 from async_eda.regions import analyze, normalize, partition                                    # noqa: E402
 from async_eda.testbench import async_bench, data_ports, agrees, random_vectors, source_bench, sync_bench, write_vectors   # noqa: E402
@@ -47,8 +48,11 @@ def check(job: tuple[str, str, int]) -> list[dict]:
     orig = run_iverilog([work / "tb_o.v", *bench.files], work, "source", top="tb", plusargs=plus,
                         flags=[f"-I{i}" for i in opts.get("includes", ())]).read_text()
     same, known = agrees(orig, ref, sum(w for _, w in data_ports(module)[1]))
-    full = build_network(design, partition(design, policy), bench.top)
-    rng = random.Random(7)
+    groups, rng = partition(design, "scc" if policy == "timed" else policy), random.Random(7)
+    if policy == "timed":
+        need = {d: 1.2 * rng.uniform(0.5, 6) for d in build_network(design, groups, bench.top).deps}
+        groups, _ = merge_for_cycle(design, groups, need, 0.6, 1.1 * max(need.values()))
+    full = build_network(design, groups, bench.top)
     timing = Timing(unit=0.09, base=0.75, default_data=3.0, data={d: rng.uniform(0.5, 6) for d in full.deps})
     rows = []
     for mode, net in (("direct", size_direct(full, timing, 0.2)), ("min", refine(minimize(full, timing, 0.2), full, timing, 0.2))):
@@ -75,7 +79,7 @@ def main() -> int:
     ap.add_argument("--vectors", type=int, default=300)
     a = ap.parse_args()
     fetch()
-    jobs = [(b, p, a.vectors) for b in (a.bench or benches()) for p in ("scc", "level", "single")]
+    jobs = [(b, p, a.vectors) for b in (a.bench or benches()) for p in ("scc", "level", "timed", "single")]
     rows = []
     with ProcessPoolExecutor(a.jobs) as pool:
         for part in pool.map(check, jobs):

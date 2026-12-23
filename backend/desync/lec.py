@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import random
 import re
 import subprocess
 import sys
@@ -116,11 +117,13 @@ def cut_registers(module: dict, wanted: set[str] | None = None) -> dict[str, tup
         # ORFS names a register instance after the source register.
         source = re.match(r"(?:\$flatten)?\\?(.+?)\$_\w*DFF\w*_", name) if wanted is None else None
         known = names.get(q, [name])
-        state[source[1] if source else next((n for n in known if n in (wanted or ())), known[0])] = (d, q, init[q])
+        # Equal registers that the reference has merged answer to all of their names.
+        for alias in [source[1]] if source else [n for n in known if n in (wanted or ())] or known[:1]:
+            state[alias] = (d, q, init[q])
     return state
 
 
-def combinational(work: Path) -> dict | None:
+def combinational(work: Path, change=None) -> dict | None:
     """Registers correspond by name: compare next-state and output functions with ABC.
 
     None if a register of the netlist has no counterpart (state was re-encoded, for example).
@@ -130,21 +133,33 @@ def combinational(work: Path) -> dict | None:
         run_yosys(f"read_json {side}.json; techmap; opt -fast; dffunmap; simplemap; opt_clean; write_json {side}_bits.json", work)
         data = json.loads((work / f"{side}_bits.json").read_text())
         modules[side] = data["modules"][side]
+        if change and side == "gate":
+            change(modules[side])
         states[side] = cut_registers(modules[side], set(states["gate"]) if side == "gold" else None)
     gold, gate = states["gold"], states["gate"]
     if set(gate) - set(gold) or any(gold[n][2] != gate[n][2] for n in gate):
         return None
+    # Gate registers are assumed (and shown) equal to the reference register of that name.
+    owner = {}
+    first = {n: owner.setdefault(gold[n][1], n) for n in sorted(gold, key=lambda n: (n not in gate, n))}
     for side, module in modules.items():
         ports, state = module["ports"], states[side]
-        clk = ports.pop("clk", None)
+        ports.pop("clk", None)
+        same = {state[n][1]: state[first[n]][1] for n in state if state[n][1] != state[first[n]][1]}
+        swap = lambda bits: [same.get(b, b) for b in bits]
+        for c in module["cells"].values():
+            c["connections"] = {p: swap(v) if c["port_directions"][p] == "input" else v for p, v in c["connections"].items()}
+        for p in ports.values():
+            p["bits"] = swap(p["bits"])
+        state = {n: (same.get(d, d), q, v) for n, (d, q, v) in state.items()}
         pins = {}
         for p in sorted(ports):
             for k, b in enumerate(ports[p]["bits"]):
                 pins[f"{'i' if ports[p]['direction'] == 'input' else 'o'}_{p}_{k}"] = (ports[p]["direction"], b)
         for n in sorted(gold):
-            if n in state:
+            if n in state and first[n] == n:
                 pins[f"i_state_{n}"] = ("input", state[n][1])
-            elif side == "gate":                     # dropped by synthesis: must not matter in the reference either
+            elif n not in state:                     # dropped by synthesis: must not matter in the reference either
                 pins[f"i_state_{n}"] = ("input", None)
         for n in sorted(gate):
             pins[f"o_next_{n}"] = ("output", state[n][0])
@@ -163,6 +178,17 @@ def combinational(work: Path) -> dict | None:
     proved = "Networks are equivalent" in text
     return dict(method="cec", points=outputs, registers=len(gate), dropped=len(gold) - len(gate),
                 proven=outputs if proved else 0, by_reachability=0, unproven=0 if proved else outputs)
+
+
+def mutants(work: Path, count: int, seed: int = 1) -> dict:
+    """Does the proof notice a wrong netlist? Swap the function of one gate at a time."""
+    rng, other = random.Random(seed), {"$_AND_": "$_OR_", "$_OR_": "$_AND_", "$_XOR_": "$_OR_", "$_XNOR_": "$_AND_",
+                                       "$_NAND_": "$_NOR_", "$_NOR_": "$_NAND_"}
+    def change(module):
+        c = rng.choice([c for c in module["cells"].values() if c["type"] in other])
+        c["type"] = other[c["type"]]
+    caught = sum(bool(combinational(work, change)["unproven"]) for _ in range(count))
+    return dict(mutants=count, caught=caught)
 
 
 def miter(data: dict) -> dict:
@@ -236,11 +262,14 @@ def prove(run: Path) -> dict:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("run", type=Path)
+    ap.add_argument("--mutants", type=int, default=0, help="also check that this many broken netlists are refuted")
     a = ap.parse_args()
     out = prove(a.run)
+    if a.mutants and out["method"] == "cec":
+        out |= mutants(a.run / "lec", a.mutants)
     (a.run / "lec.json").write_text(json.dumps(out, indent=1))
     print(json.dumps(out))
-    return bool(out["unproven"])
+    return bool(out["unproven"] or out.get("caught", 0) != out.get("mutants", 0))
 
 
 if __name__ == "__main__":
