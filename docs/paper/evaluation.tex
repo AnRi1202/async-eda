@@ -52,6 +52,10 @@ whenever values skip levels, since the acknowledges of the skipped regions add u
 fewest channels has the same problem. Algorithm~\ref{alg:merge} reaches the same speed with more regions, or a
 higher speed with the same number.
 
+To judge the heuristic itself, we enumerated all valid partitions of \PartCases{} random graphs with five to nine components
+for targets of 10, 25 and 50\,\% above the cycle time of one region. In \PartExact{} of \PartRuns{} cases the algorithm finds the largest possible number of regions; in the
+others it misses it by \PartGap.
+
 \begin{figure*}[t]\centering\maybegraphics[width=\textwidth]{figures/granularity}
 \caption{Cycle time of the direct network against the number of regions, relative to one region.}\label{fig:granularity}\end{figure*}
 
@@ -66,8 +70,8 @@ and in a multi-cycle processor, one large component holds most of the state and 
 \begin{figure}[t]\centering\maybegraphics[width=0.95\columnwidth]{figures/optimality}
 \caption{Control area relative to a lower bound of the optimum, \OptCases{} random networks.}\label{fig:optimality}\end{figure}
 For \OptCases{} random networks we computed a lower bound of the minimum control area with an SMT solver by relaxing the line
-lengths to real numbers (Fig.~\ref{fig:optimality}). The direct network needs \OptDirectMean{} times this bound on average, greedy
-removal \OptGreedyMean{} and the local search \OptRefinedMean{} (at most \OptRefinedMax). On the designs, minimisation saves \ControlScc\,\% of the
+lengths to real numbers (Fig.~\ref{fig:optimality}). The direct network needs \OptDirectMean{} times this bound on average. Removing comparators alone gives \OptPruneMean,
+shortening delay lines alone \OptBorrowMean, both together \OptGreedyMean, and the local search \OptRefinedMean{} (at most \OptRefinedMax). On the designs, minimisation saves \ControlScc\,\% of the
 control area for the finest partition and \ControlLevel\,\% for pipeline levels (Table~\ref{tab:control}).
 
 \begin{table}[t]\centering\caption{Control before and after minimisation (sky130, measured delays)}\label{tab:control}\footnotesize

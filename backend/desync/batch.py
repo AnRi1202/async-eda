@@ -1,6 +1,6 @@
 """Run many flow.py / gatesim.py jobs side by side, resuming where an earlier batch stopped.
 
-  /usr/bin/python3 backend/desync/batch.py --platform sky130hd --set sync|main|ablation|dse|plain|sim|lec [--jobs 3] [bench ...]
+  /usr/bin/python3 backend/desync/batch.py --platform sky130hd --set sync|main|pareto|ablation|dse|synth|plain|sim|lec [--jobs 3] [bench ...]
 """
 
 from __future__ import annotations
@@ -25,6 +25,7 @@ VARIANTS = {
     "dse": [(f"greedy{k}_min_cts", ["--policy", "greedy", "--regions", str(k), "--stop", "cts"]) for k in (2, 3, 4, 6, 9, 14, 24)]
            + [(f"{p}_min_cts", ["--policy", p, "--stop", "cts"]) for p in ("single", "level", "scc")]
            + [(f"timed{x if x != 10 else str()}_min_cts", ["--policy", "timed", "--slack", str(x / 100), "--stop", "cts"]) for x in (3, 10, 25, 50)],
+    "pareto": [(f"timed{x}_min", ["--policy", "timed", "--slack", str(x / 100)]) for x in (25, 50)],
     "synth": [("timed_min_synth", ["--policy", "timed", "--stop", "synth"])],
     "plain": [("level_min_plain_cts", ["--policy", "level", "--plain-delay", "--stop", "cts"])],
 }

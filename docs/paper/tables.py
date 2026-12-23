@@ -162,9 +162,13 @@ def main() -> None:
     n["RtlFails"] = str(sum(not (r["source_equal"] == r["certificate"] == r["equivalent"] == "True") for r in rtl))
     cases = read("optimality.tsv")
     n["OptCases"] = str(len(cases))
-    for k, tag in (("direct", "Direct"), ("greedy", "Greedy"), ("refined", "Refined")):
+    for k, tag in (("direct", "Direct"), ("prune", "Prune"), ("borrow", "Borrow"), ("greedy", "Greedy"), ("refined", "Refined")):
         q = [float(c[k]) / float(c["optimum"]) for c in cases]
         n[f"Opt{tag}Mean"], n[f"Opt{tag}Max"] = (fmt(f(q), ".2f") if q else "--" for f in (statistics.mean, max))
+    choice = read("partition optimality.tsv")
+    pairs = [(int(c[k]), int(c["found_" + k.split("_")[1]])) for c in choice for k in c if k.startswith("optimum_")]
+    n["PartCases"], n["PartRuns"] = str(len(choice)), str(len(pairs))
+    n["PartExact"], n["PartGap"] = str(sum(a == b for a, b in pairs)), str(max((a - b for a, b in pairs), default=0))
     n["UnitSky"], n["UnitGf"] = "0.09", "0.18"
     text = f"Of {n['RoutedAsync']} routed asynchronous layouts of {len({r['bench'] for r in asynchronous})} designs, all meet the margin of 20\\,\\%."
     if track:

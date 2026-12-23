@@ -115,6 +115,7 @@ def main() -> int:
     write("rtl checks.tsv", checks or [])
     cases = [c for c in (load(RUNS / "optimality.json") or []) if c["status"] == "sat"]
     write("optimality.tsv", cases)
+    write("partition optimality.tsv", load(RUNS / "partition_optimality.json") or [])
     if cases:
         for k in ("direct", "greedy", "refined"):
             q = [c[k] / c["optimum"] for c in cases]
