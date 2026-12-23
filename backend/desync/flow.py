@@ -341,14 +341,18 @@ def to_timing(plat: Platform, net: Network, m: dict, old: Timing) -> Timing:
     return t
 
 
-def latency(net: Network, m: dict) -> tuple[float, tuple[float, float]]:
-    """Median latency of an undelayed controller-to-controller arc, and the response of the environment.
+def latency(net: Network, m: dict, shortest: bool = False) -> tuple[float, tuple[float, float, float]]:
+    """Latency of an undelayed controller-to-controller arc; delays to the two ports and from a port to a controller.
 
-    The median, because a controller of the unreduced network may have a deep AND tree that merging removes.
+    Medians by default, because a controller of the unreduced network may have a deep AND tree that
+    merging removes. ``shortest`` gives the minima, for a lower bound that holds for this layout.
     """
-    acks = sorted(p[0] for t, p in zip(net.terms, m["term"]) if p and t.src not in (IN, OUT) and not t.buffers and t.dst != JOIN)
-    side = lambda k: sum(m[k]) / 2 if k in m else 0.0
-    return (acks[len(acks) // 2] if acks else 0.0), (side("in"), side("out"))
+    pick = (lambda v: min(v)) if shortest else (lambda v: sorted(v)[len(v) // 2])
+    arcs = [(t.src in (IN, OUT), p[0]) for t, p in zip(net.terms, m["term"]) if p and not t.buffers and t.dst != JOIN]
+    acks, entries = [d for port, d in arcs if not port], [d for port, d in arcs if port]
+    ack = pick(acks) if acks else 0.0
+    side = lambda k: (m[k][0] if shortest else sum(m[k]) / 2) if k in m else 0.0
+    return ack, (side("in"), side("out"), pick(entries) if entries else ack)
 
 
 def run_async(a, bench, plat: Platform, work: Path, source: Path) -> dict:
@@ -468,7 +472,7 @@ def run_async(a, bench, plat: Platform, work: Path, source: Path) -> dict:
         corners[name] = {k: sc[k] for k in ("margin", "hold", "hazard", "reset", "pulse", "cycle")}
     # What any correct network over this partition needs, with the delays of this layout.
     need = {k: v * (1 + a.margin) for k, v in m["required"].items() if v is not None and k in set(net.deps)}
-    ack, env = latency(net, m)
+    ack, env = latency(net, m, shortest=True)
     return dict(history=history, trace=trace, bound=cycle_bound(need, ack, env)[0], ack=ack,
                 regions=len(net.groups), deps=len(net.deps), cost=cost(net),
                 direct_cost=cost(size_direct(full, timing, a.margin)), summary=m["summary"],

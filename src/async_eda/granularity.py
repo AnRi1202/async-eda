@@ -29,34 +29,35 @@ from .regions import IN, OUT, Design
 Need = dict[tuple, float]                # dependency -> required separation, margin included
 
 
-def dependency_graph(need: Need, ack: float, env: tuple[float, float] = (0.0, 0.0), *, join: bool = False) -> list[Edge]:
+def dependency_graph(need: Need, ack: float, env: tuple[float, ...] = (0.0, 0.0), *, join: bool = False) -> list[Edge]:
     """``env``: delay from the phase register to the port, plus that of the environment if known, at
-    the input (hs_ack_o) and at the output (hs_req_o).
+    the input (hs_ack_o) and at the output (hs_req_o). A third value is the latency of an arc from a
+    port to a controller, which has no phase register and is shorter than ``ack``.
 
     ``join`` adds the controller that collects several input acknowledges. A minimised network may
     do without it, so it is no part of the bound, but the directly sized network has it.
     """
-    edges = []
+    edges, entry = [], env[2] if len(env) > 2 else ack
     join = join and ((IN, OUT) in need or sum(i == IN for i, _ in need) > 1)
     for (i, j), d in need.items():
-        d = max(d - (env[1] if j == OUT else 0.0), ack)       # the request leaves after the port delay
+        d = max(d - (env[1] if j == OUT else 0.0), entry if i == IN else ack)    # the request leaves after the port delay
         if i == IN:
             edges.append(Edge(IN, SINK if j == OUT else j, 0, d))
             edges.append(Edge(j, IN, 1, env[0] + (ack if j == OUT or join else 0.0)))
         elif j == OUT:
-            edges += [Edge(i, SINK, 1, d), Edge(OUT, i, 0, ack)]
+            edges += [Edge(i, SINK, 1, d), Edge(OUT, i, 0, entry)]
         else:
             edges.append(Edge(i, j, 1, d))
             if i != j:
                 edges.append(Edge(j, i, 0, ack))
-    return edges + [Edge(SINK, OUT, 0, env[1]), Edge(OUT, SINK, 1, ack)]
+    return edges + [Edge(SINK, OUT, 0, env[1]), Edge(OUT, SINK, 1, entry)]
 
 
-def cycle_bound(need: Need, ack: float, env: tuple[float, float] = (0.0, 0.0)) -> tuple[float, list[Edge]]:
+def cycle_bound(need: Need, ack: float, env: tuple[float, ...] = (0.0, 0.0)) -> tuple[float, list[Edge]]:
     return cycle_time(dependency_graph(need, ack, env))
 
 
-def budgets(need: Need, ack: float, env: tuple[float, float], cycle: float) -> Need:
+def budgets(need: Need, ack: float, env: tuple[float, ...], cycle: float) -> Need:
     """Longest separation each dependency may need on its own without raising the cycle time above ``cycle``.
 
     Weighted with cycle * tokens - delay the graph has no negative cycle, and the lightest cycle
@@ -65,7 +66,7 @@ def budgets(need: Need, ack: float, env: tuple[float, float], cycle: float) -> N
     """
     edges = dependency_graph(need, ack, env, join=True)
     cycle = max(cycle, cycle_time(edges)[0])
-    out = {}
+    out, entry = {}, env[2] if len(env) > 2 else ack
     for target in {i for i, _ in need}:                       # lightest path from every node to the target
         dist = {target: 0.0}
         for _ in range(len(edges)):
@@ -80,7 +81,7 @@ def budgets(need: Need, ack: float, env: tuple[float, float], cycle: float) -> N
         for (i, j), d in need.items():
             if i == target:
                 node = SINK if j == OUT else j
-                spare = cycle * (0 if i == IN else 1) - max(d - (env[1] if j == OUT else 0.0), ack) + dist[node]
+                spare = cycle * (0 if i == IN else 1) - max(d - (env[1] if j == OUT else 0.0), entry if i == IN else ack) + dist[node]
                 out[i, j] = d + max(0.0, spare)
     return out
 
@@ -111,7 +112,7 @@ LARGE, SAMPLE = 100, 6        # beyond this many regions, look at a sample of th
 
 
 def merge_for_cycle(design: Design, groups: list[list[str]], need: Need, ack: float, target: float,
-                    env: tuple[float, float] = (0.0, 0.0), *, tries: int = 16, seed: int = 1,
+                    env: tuple[float, ...] = (0.0, 0.0), *, tries: int = 16, seed: int = 1,
                     ) -> tuple[list[list[str]], list[tuple[int, float]]]:
     """Merge regions on critical cycles until the direct network reaches the cycle time ``target``.
 

@@ -39,9 +39,14 @@ rising ones. As a two-phase request alternates between both, the slower edge wou
 the cycle time; the line is therefore inverted halfway and again at its end.
 
 \subsection{Constraints and timing}
-Each click gate is the root of a propagated clock. One period budgets all data paths
-during placement and routing with OpenROAD~\cite{openroad2019}. Outputs are held until the environment
-answers, so the handshake is part of the budget of output paths. Controllers and lines
+Each click gate is the root of a propagated clock, and one period $T$ is the default budget of a data
+path during placement and routing with OpenROAD~\cite{openroad2019}. Paths whose dependency shares its critical cycle with
+handshakes must be faster: those that skip regions, read inputs or drive outputs. We derive their budgets
+from the marked graph. Give every edge the weight $\lambda\tau-d$ for its tokens $\tau$ and delay $d$, with
+$\lambda=\max(T(1+m),\lambda^\ast)$. No cycle is negative, and the lightest cycle through the request edge
+$i\to j$ is the time by which $D_{ij}(1+m)$ may grow without raising the cycle time above $\lambda$. The layout
+tool gets the resulting limit on $D_{ij}$ as a maximum path delay. Without it, it stops optimising as soon as a path fits
+into $T$. Controllers and lines
 are protected from resizing; phase registers are free to join the clock trees.
 
 Controllers form structural loops. A static timing analyser cuts every loop at an edge

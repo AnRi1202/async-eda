@@ -4,12 +4,12 @@ import unittest
 from async_eda.desync import build_network
 from async_eda.granularity import budgets, coarsen, cycle_bound, dependency_graph, merge_for_cycle
 from async_eda.minimize import Timing, feasible, minimize, objective, predicted_cycle, refine, size_direct
-from async_eda.regions import partition, quotient
+from async_eda.regions import IN, OUT, partition, quotient
 from async_eda.marked_graph import cycle_time, sccs
 
 from test_desync import random_design
 
-MARGIN, ACK, ENV = 0.2, 0.5, (0.4, 0.3)
+MARGIN, ACK, ENV = 0.2, 0.5, (0.4, 0.3, 0.2)
 
 
 def case(rng):
@@ -17,7 +17,7 @@ def case(rng):
     groups = partition(design, "scc")
     net = build_network(design, groups, "x")
     timing = Timing(unit=0.01, data={d: rng.uniform(0.6, 5) for d in net.deps},
-                    arcs={(t.src, t.dst, t.tokens): ACK for t in net.terms}, env=ENV, env_min=ENV)
+                    arcs={(t.src, t.dst, t.tokens): ENV[2] if t.src in (IN, OUT) else ACK for t in net.terms}, env=ENV, env_min=ENV)
     return design, groups, net, timing, {d: v * (1 + MARGIN) for d, v in timing.data.items()}
 
 

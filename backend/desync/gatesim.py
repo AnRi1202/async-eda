@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import random
 import re
 import sys
 from pathlib import Path
@@ -74,13 +75,21 @@ def scale_lines(text: str, factor: float) -> str:
     return re.sub(r"^ \(CELL\n.*\n  \(INSTANCE u_dly_(?!go).*\n(?:.*\n)*?^ \)\n", cell, text, flags=re.M)
 
 
-def gate_sources(plat, sta: Path, sim: Path, factor: float = 1.0) -> tuple[list[Path], Path]:
+def vary_cells(text: str, sigma: float, rng: random.Random) -> str:
+    """Scale the delays of every cell by its own random factor (normal, at least 0.3); wires and checks stay."""
+    def cell(m: re.Match) -> str:
+        f = max(0.3, rng.gauss(1.0, sigma))
+        return re.sub(r"\(IOPATH.*", lambda p: re.sub(r"(?<=[(:])\d+\.\d+", lambda v: f"{float(v[0]) * f:.3f}", p[0]), m[0])
+    return re.sub(r"^ \(CELL\n(?:.*\n)*?^ \)\n", cell, text, flags=re.M)
+
+
+def gate_sources(plat, sta: Path, sim: Path, change=None) -> tuple[list[Path], Path]:
     netlist, sdf = sanitize_for_iverilog(sta / "final.v", sta / "final.sdf", sim)
     # Icarus rejects a negative stand-alone limit; zero is the stricter (pessimistic) choice.
     sdf.write_text(re.sub(r"(\((?:SETUP|HOLD|RECOVERY|REMOVAL) .*)\((-?[\d.]+):(-?[\d.]+):(-?[\d.]+)\)", _clamp,
                           _unconditional(sdf.read_text())))
-    if factor != 1.0:
-        sdf.write_text(scale_lines(sdf.read_text(), factor))
+    if change:
+        sdf.write_text(change(sdf.read_text()))
     if plat.name == "sky130hd":
         cells = add_specify_from_sdf(SKY / "sky130_fd_sc_hd.v", sdf, sim / "cells.v", checks=True)
         return [netlist, SKY / "primitives.v", cells], sdf
@@ -89,7 +98,8 @@ def gate_sources(plat, sta: Path, sim: Path, factor: float = 1.0) -> tuple[list[
 
 
 def simulate(result: dict, corner: str = "typ", *, power: bool = False, seeds=((0.0, 1), (4.0, 2), (15.0, 3)),
-             vectors: int | None = None, period: float | None = None, factor: float = 1.0) -> dict:
+             vectors: int | None = None, period: float | None = None, change=None, label: str = "") -> dict:
+    """``change`` rewrites the SDF text (fault and variation experiments); ``label`` names its work directory."""
     bench, plat = benches()[result["bench"]], PLATFORMS[result["platform"]]
     n = vectors or bench.vectors
     work = ROOT / "build/desync" / plat.name / result["bench"] / result["variant"]
@@ -97,14 +107,14 @@ def simulate(result: dict, corner: str = "typ", *, power: bool = False, seeds=((
     ins, _ = data_ports(module)
     synchronous = result["variant"].startswith("sync")
     sta = ROOT / result["final"] / ({"typ": "sta_typ" if synchronous else "sta"}.get(corner, f"sta_{corner}"))
-    sim = work / (f"sim_{corner}" + (f"_x{factor:.2f}" if factor != 1.0 else ""))
+    sim = work / f"sim_{corner}{label}"
     sim.mkdir(exist_ok=True)
     vec = sim / "vec.hex"
     write_vectors(vec, ins, random_vectors(ins, n, 3, **bench.stimulus))
     (sim / "tb_ref.v").write_text(sync_bench(module, bench.top + "_sync", n))
     ref = run_iverilog([sim / "tb_ref.v", work / "rtl" / f"{bench.top}_sync.v"], sim, "ref", top="tb",
                        plusargs=[f"+vec={vec}"]).read_text()
-    sources, sdf = gate_sources(plat, sta, sim, factor)
+    sources, sdf = gate_sources(plat, sta, sim, change)
     tool = Path.home() / "tools/oss-cad-suite/bin"
     out: dict = dict(corner=corner, tokens=n, distinct=len(set(ref.split())), runs=[])
     net = None if synchronous else Network.from_dict(json.loads(

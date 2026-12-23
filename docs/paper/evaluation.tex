@@ -48,6 +48,13 @@ higher speed with the same number.
 \begin{figure*}[t]\centering\maybegraphics[width=\textwidth]{figures/granularity}
 \caption{Cycle time of the direct network against the number of regions, relative to one region.}\label{fig:granularity}\end{figure*}
 
+\begin{table}[t]\centering\caption{Larger designs, delays measured after synthesis (sky130)}\label{tab:large}\footnotesize
+\setlength{\tabcolsep}{3.5pt}\input{tables/large}\end{table}
+The effect grows with the design (Table~\ref{tab:large}). A complete JPEG encoder has hundreds of components, and
+its deepest skipping values pass tens of them. With one region per pipeline level, the ripple of acknowledges dominates
+the cycle time. Algorithm~\ref{alg:merge} avoids this ripple and still keeps many regions. In a network router
+and in a multi-cycle processor, one large component holds most of the state and sets the cycle time of every partition.
+
 \subsection{Control cost}
 \begin{figure}[t]\centering\maybegraphics[width=0.95\columnwidth]{figures/optimality}
 \caption{Control area relative to a lower bound of the optimum, \OptCases{} random networks.}\label{fig:optimality}\end{figure}

@@ -11,6 +11,7 @@ from pathlib import Path
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+from matplotlib.ticker import MaxNLocator
 
 HERE = Path(__file__).resolve().parent
 DATA, OUT = HERE.parent / "results/desync", HERE / "figures"
@@ -41,7 +42,7 @@ def granularity(plat: str = "sky130hd") -> None:
     """Regions against the cycle time of the direct network, per design."""
     rows = [r for r in read(f"{plat} partitions.tsv")]
     names = [b for b in dict.fromkeys(r["bench"] for r in rows)
-             if max(int(r["regions"]) for r in rows if r["bench"] == b) > 4][:8]
+             if max(int(r["regions"]) for r in rows if r["bench"] == b) > 4 and b not in ("picorv32", "dyn_node")][:8]
     if not names:
         return
     cols = 4
@@ -58,6 +59,7 @@ def granularity(plat: str = "sky130hd") -> None:
         ax.set_title(b, fontsize=8, color=INK, loc="left")
         ax.set_ylim(bottom=0.9)
         ax.set_xlim(left=0)
+        ax.xaxis.set_major_locator(MaxNLocator(5, integer=True))
     for ax in axes.flat[len(names):]:
         ax.axis("off")
     for ax in axes[-1]:
@@ -79,7 +81,7 @@ def optimality() -> None:
         ax.step(q, [(k + 1) / len(q) * 100 for k in range(len(q))], where="post", color=color, lw=1.8, label=label)
     ax.set_xlim(1, 2.5)
     ax.set_ylim(0, 101)
-    ax.set_xlabel("control area / lower bound of the exact optimum")
+    ax.set_xlabel("control area / lower bound of the optimum")
     ax.set_ylabel("cases [%]")
     ax.legend(loc="lower right")
     save(fig, "optimality")
@@ -101,6 +103,27 @@ def faults() -> None:
     ax.set_xlabel("delay of the request lines / nominal")
     ax.legend(loc="upper center", bbox_to_anchor=(0.4, 1.0 + 0.45 / len(rows) + 0.1), ncol=2, handletextpad=0.2)
     save(fig, "faults")
+
+
+def variation() -> None:
+    """Share of failing samples when every cell varies on its own."""
+    rows = [r for p in ("sky130hd", "gf180") for r in read(f"{p} variation.tsv")]
+    if not rows:
+        return
+    runs = list(dict.fromkeys((r["platform"], r["bench"], r["variant"]) for r in rows))
+    levels = sorted({float(r["sigma"]) for r in rows})
+    table = {(r["platform"], r["bench"], r["variant"], float(r["sigma"])): int(r["failed"]) / int(r["samples"]) for r in rows}
+    fig, ax = plt.subplots(figsize=(3.4, 1.9))
+    total = [100 * sum(table.get((*k, s), 0) for k in runs) / len(runs) for s in levels]
+    for k in runs:
+        ax.plot([100 * s for s in levels], [100 * table.get((*k, s), 0) for s in levels], color="#c9c9c9", lw=0.9, zorder=2)
+    ax.plot([], [], color="#c9c9c9", lw=0.9, label="single layouts")
+    ax.plot([100 * s for s in levels], total, color=BLUE, marker="o", ms=4.5, lw=2, markeredgecolor="white", label="mean", zorder=3)
+    ax.set_xlabel("standard deviation of each cell delay [%]")
+    ax.set_ylabel("failing samples [%]")
+    ax.set_ylim(-2, 102)
+    ax.legend(loc="upper left")
+    save(fig, "variation")
 
 
 def corners() -> None:
@@ -130,4 +153,5 @@ if __name__ == "__main__":
     granularity()
     optimality()
     faults()
+    variation()
     corners()

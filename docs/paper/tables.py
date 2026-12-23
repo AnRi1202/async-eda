@@ -11,6 +11,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 DATA = HERE.parent / "results/desync"
 tex = lambda s: str(s).replace("_", r"\_").replace("%", r"\%")
+LARGE = ("jpeg", "dyn_node", "picorv32")
 gmean = lambda v: statistics.geometric_mean(v) if v else float("nan")
 
 
@@ -45,8 +46,9 @@ def main() -> None:
     n: dict[str, str] = {}
     designs = read("designs.tsv")
     table("designs.tex", "lrrrrr", [r"Design & Bits & Registers & Components & Dependencies & Levels \\"],
-          [[tex(r["bench"]), r["bits"], r["registers"], r["scc_regions"], r["scc_deps"], r["level_regions"]] for r in designs])
-    n["Designs"], n["MaxBits"] = str(len(designs)), max((r["bits"] for r in designs), key=int, default="0")
+          [[tex(r["bench"]), r["bits"], r["registers"], r["scc_regions"], r["scc_deps"], r["level_regions"]] for r in designs if r["bench"] not in LARGE])
+    n["Designs"] = str(sum(r["bench"] not in LARGE for r in designs))
+    n["MaxBits"] = max((r["bits"] for r in designs), key=int, default="0")
 
     sky = by_bench(read("sky130hd routed.tsv"))
     body, ratio = [], defaultdict(list)
@@ -104,6 +106,23 @@ def main() -> None:
         n[f"GfTimed{k.upper()}"] = fmt(gmean(slow["timed_min", k]) if slow["timed_min", k] else None, ".2f")
     n["GfDrift"] = fmt(max(track, default=None), ".0f")
     n["GfDriftMean"] = fmt(statistics.mean(track) if track else None, ".1f")
+
+    names = dict(jpeg="JPEG encoder", dyn_node="router node", picorv32="PicoRV32")
+    body, parts = [], [r for r in read("sky130hd partitions.tsv") if r["bench"] in names]
+    size = {r["bench"]: r for r in designs}
+    for b, title in names.items():
+        mine = [r for r in parts if r["bench"] == b]
+        if not mine:
+            continue
+        one = float(next(r for r in mine if r["policy"] == "single")["direct_cycle_ns"])
+        cell = lambda r: [r["regions"], f"{float(r['direct_cycle_ns']) / one:.2f}"]
+        fast = max((r for r in mine if r["policy"] in ("timed", "scc") and float(r["direct_cycle_ns"]) <= 1.12 * one), key=lambda r: int(r["regions"]),
+                   default=next(r for r in mine if r["policy"] == "single"))
+        body.append([title, size[b]["bits"], *cell(next(r for r in mine if r["policy"] == "scc")),
+                     *cell(next(r for r in mine if r["policy"] == "level")), *cell(fast)])
+    table("large.tex", "lr@{\\quad}rr@{\\quad}rr@{\\quad}rr", [
+        r"& & \multicolumn{2}{c}{Components} & \multicolumn{2}{c}{Levels} & \multicolumn{2}{c}{Timing-driven} \\",
+        r"\cmidrule(r){3-4}\cmidrule(r){5-6}\cmidrule{7-8}", r"Design & Bits & $|\pi|$ & cycle & $|\pi|$ & cycle & $|\pi|$ & cycle \\"], body)
 
     body, saved = [], defaultdict(list)
     for r in read("sky130hd partitions.tsv"):

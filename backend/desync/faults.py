@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "src"), str(Path(__file__).resolve().parent)]
 from async_eda.desync import Network                          # noqa: E402
 from flow import PLATFORMS, line_delays, measure, signoff                  # noqa: E402
-from gatesim import simulate                                  # noqa: E402
+from gatesim import scale_lines, simulate                                  # noqa: E402
 
 
 def predict(net: Network, m: dict, lines: list[float], factor: float) -> float:
@@ -48,7 +48,7 @@ def main() -> int:
 
     def outcome(f: float) -> str:
         try:
-            run = simulate(result, factor=f, seeds=((0.0, 1),))["runs"][0]
+            run = simulate(result, change=(lambda s: scale_lines(s, f)) if f != 1 else None, label=f"_x{f:.2f}", seeds=((0.0, 1),))["runs"][0]
         except Exception as e:                                # the bench stops a broken handshake
             return f"stopped: {str(e).splitlines()[-1][:60]}"
         return "wrong tokens" if not run["match"] else f"{run['violations']} violations" if run["violations"] else "ok"

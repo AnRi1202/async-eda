@@ -18,7 +18,7 @@ from async_eda.regions import analyze, partition                   # noqa: E402
 from designs import benches                                        # noqa: E402
 
 RUNS, OUT, PAPER = ROOT / "build/desync", ROOT / "docs/results/desync", ROOT / "docs/paper"
-ORDER = ("pipe4", "spi", "gcd", "uart", "fpadd", "jpeg_qnr", "fir8", "cordic", "tpu4", "riscv32i", "aes")
+ORDER = ("pipe4", "spi", "gcd", "uart", "fpadd", "jpeg_qnr", "fir8", "cordic", "tpu4", "riscv32i", "aes", "picorv32", "dyn_node", "jpeg")
 VARIANTS = ("sync", "single_min", "timed_min", "level_min", "scc_min")
 NAMES = dict(sync="sync", single_min="single", timed_min="timed", level_min="level", scc_min="SCC")
 
@@ -41,6 +41,8 @@ def run_row(d: Path) -> dict | None:
     r = load(d / "result.json")
     if not r:
         return None
+    if "summary" not in r:
+        return None                      # measured after synthesis only
     s, row = r["summary"], dict(bench=r["bench"], variant=r["variant"], platform=r["platform"], target_ns=r["period"])
     row.update(regions=r.get("regions", ""), area_um2=s["area_um2"], control_um2=s.get("control_um2", 0.0),
                delay_um2=s.get("delay_um2", 0.0))
@@ -106,6 +108,9 @@ def main() -> int:
                   s == "ok" and float(k) < f["predicted_factor"] for k, s in f["outcomes"].items()),
               failures_above_prediction=len(f["false_pass"]), points=len(f["outcomes"]))
               for f in (load(p) for b in ORDER for p in sorted((RUNS / plat / b).glob("*/faults.json")))])
+        write(f"{plat} variation.tsv", [dict(platform=plat, bench=v["bench"], variant=v["variant"], margin=v["margin"], **{
+              k: x[k] for k in ("sigma", "samples", "failed", "cycle_mean")})
+              for v in (load(p) for b in ORDER for p in sorted((RUNS / plat / b).glob("*/variation.json"))) for x in v["rows"]])
     checks = load(RUNS / "rtl/summary.json")
     write("rtl checks.tsv", checks or [])
     cases = [c for c in (load(RUNS / "optimality.json") or []) if c["status"] == "sat"]

@@ -130,7 +130,8 @@ merges two regions joined by an acknowledge of the critical cycle, together with
 all regions on paths between them, which keeps the graph acyclic. The candidate
 with the smallest new ratio wins. Since a merge can lengthen another cycle, the
 descent is repeated with perturbed choices and the result with the most regions
-is kept.
+is kept. In designs with more than a hundred components, the first steps merge every fourth
+pair on the critical cycle at once, and later steps evaluate a sample of six candidates.
 
 \begin{algorithm}[t]
 \caption{Regions for a target cycle time $T$}\label{alg:merge}
