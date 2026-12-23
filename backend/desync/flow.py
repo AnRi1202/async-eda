@@ -25,7 +25,7 @@ sys.path[:0] = [str(ROOT / "src"), str(Path(__file__).resolve().parent)]
 from async_eda.certify import certify                                     # noqa: E402
 from async_eda.desync import JOIN, SINK, Network, build_network, emit     # noqa: E402
 from async_eda.marked_graph import Edge, cycle_time, longest              # noqa: E402
-from async_eda.minimize import Timing, cost, minimize, refine, separation, size_direct   # noqa: E402
+from async_eda.minimize import Timing, cost, minimize, objective, refine, separation, size_direct   # noqa: E402
 from async_eda.regions import IN, OUT, analyze, normalize, partition      # noqa: E402
 from designs import IMAGE, benches, fetch                                 # noqa: E402
 
@@ -313,11 +313,15 @@ def run_async(a, bench, plat: Platform, work: Path, source: Path) -> dict:
     timing = to_timing(plat, direct, measure(plat, direct, module, period, res, d / "sta", stage="synth"), timing)
     net = shape(timing)
     extra, closed = 0.0, False
+    trimmed, good = False, None                # good: a network that closed, while a shorter one is tried
     for attempt in range(1, a.max_tries + 1):
         # Placement and clock trees decide most of the timing, so close there first and then route.
-        for stage in ("cts", "finish"):
-            d, res = build(net, f"r{attempt}", stage)
-            m = measure(plat, net, module, period, res, d / f"sta_{stage}", stage=stage, netlist=stage == "finish")
+        shorter, tag = None, f"r{attempt}"
+        if good and good[0] is net:
+            tag = good[1]                      # the shorter network failed: go on from the placed one
+        for stage in ("cts", "finish") if a.stop == "finish" else ("cts",):
+            d, res = build(net, tag, stage)
+            m = measure(plat, net, module, period, res, d / f"sta_{stage}", stage=stage, netlist=stage == a.stop)
             s = signoff(net, m)
             guard = 0.02 if stage == "cts" else 0.0
             closed = (s["margin"] >= a.margin + guard and s["hold"] >= 0 and s["hazard"] > 0
@@ -325,10 +329,27 @@ def run_async(a, bench, plat: Platform, work: Path, source: Path) -> dict:
             history.append(dict(attempt=attempt, stage=stage, **cost(net), ok=closed,
                                 **{k: s[k] for k in ("margin", "hold", "hazard", "reset", "cycle")}))
             print(f"{a.bench} {work.name}: " + json.dumps(history[-1]), flush=True)
+            if closed and stage == "cts" and s["margin"] > a.margin + 0.05 and not trimmed:
+                # Placement turned out better than assumed: try shorter lines once before routing.
+                trimmed = True
+                measured = to_timing(plat, net, m, timing)
+                measured.data = {k: v * 1.02 for k, v in measured.data.items()}
+                shorter = shape(measured)
+                if objective(shorter) < objective(net):
+                    closed = False
+                    break
+                shorter = None
             if not closed:
                 break
         if closed:
             break
+        if shorter:
+            good, net = (net, tag), shorter
+            continue
+        if good and good[0] is not net and stage == "cts":
+            net = good[0]
+            continue
+        good = None
         if s["reset"] is not None and s["reset"] < 0:
             full.go_buffers = net.go_buffers + math.ceil(-s["reset"] / plat.unit) + 1
         extra = min(0.10, extra + 0.02)       # headroom for the next placement
@@ -340,9 +361,9 @@ def run_async(a, bench, plat: Platform, work: Path, source: Path) -> dict:
         net = shape(timing)
     if not closed:
         raise RuntimeError(f"no closure after {a.max_tries} attempts: {history}")
-    (d / "sta").exists() or (d / "sta_finish").rename(d / "sta")
+    (d / "sta").exists() or (d / f"sta_{a.stop}").rename(d / "sta")
     corners = {}
-    for name, lib in plat.corners.items():
+    for name, lib in plat.corners.items() if a.stop == "finish" else ():
         mc = measure(plat, net, module, period * 3, res, d / f"sta_{name}", lib=lib, netlist=True)
         sc = signoff(net, mc)
         corners[name] = {k: sc[k] for k in ("margin", "hold", "hazard", "reset", "pulse", "cycle")}
@@ -389,6 +410,8 @@ def main() -> int:
     ap.add_argument("--margin", type=float, default=0.20)
     ap.add_argument("--hold-credit", type=float, default=0.3)
     ap.add_argument("--plain-delay", action="store_true", help="single-cell delay lines, no fine steps or balancing")
+    ap.add_argument("--stop", default="finish", choices=("cts", "finish"),
+                    help="cts: close on placement parasitics only (design-space sweeps)")
     ap.add_argument("--period", type=float)
     ap.add_argument("--util", type=int)
     ap.add_argument("--max-tries", type=int, default=8)
@@ -397,7 +420,7 @@ def main() -> int:
     fetch()
     bench, plat = benches()[a.bench], PLATFORMS[a.platform]
     base = ROOT / "build/desync" / plat.name / a.bench
-    tag = "sync" if a.sync else f"{a.policy}{a.regions or ''}_{a.mode}" + ("_plain" if a.plain_delay else "")
+    tag = "sync" if a.sync else f"{a.policy}{a.regions or ''}_{a.mode}" + ("_plain" if a.plain_delay else "") + ("_cts" if a.stop == "cts" else "")
     work = base / tag
     begin = time.time()
     source = normalize(bench.files, bench.top, base / tag / "rtl", **bench.options)

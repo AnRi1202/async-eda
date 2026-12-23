@@ -96,6 +96,75 @@ def reset_to_init(module: dict) -> None:
         module["netnames"][f"$aeda_init_{fresh}"] = dict(hide_name=1, bits=conn["Q"], attributes=dict(init=value))
 
 
+def cut_registers(module: dict, wanted: set[str] | None = None) -> dict[str, tuple[int, int, str]]:
+    """Take the registers out; return name -> (D, Q, reset value) per bit.
+
+    ORFS names a register instance after the source register. The reference (``wanted`` given)
+    uses whichever alias of the register the netlist knows.
+    """
+    names, init = {}, {}
+    for net, v in module["netnames"].items():
+        for k, b in enumerate(v["bits"]):
+            value = v["attributes"].get("init", "").rjust(len(v["bits"]), "x")[::-1][k]
+            if value in "01":
+                init[b] = value
+            names.setdefault(b, []).append(f"{net}[{k + v.get('offset', 0)}]" if len(v["bits"]) > 1 else net)
+    state = {}
+    for name in [n for n, c in module["cells"].items() if c["type"] == "$_DFF_P_"]:
+        c = module["cells"].pop(name)["connections"]
+        d, q = c["D"][0], c["Q"][0]
+        # ORFS names a register instance after the source register.
+        source = re.match(r"(?:\$flatten)?\\?(.+?)\$_\w*DFF\w*_", name) if wanted is None else None
+        known = names.get(q, [name])
+        state[source[1] if source else next((n for n in known if n in (wanted or ())), known[0])] = (d, q, init[q])
+    return state
+
+
+def combinational(work: Path) -> dict | None:
+    """Registers correspond by name: compare next-state and output functions with ABC.
+
+    None if a register of the netlist has no counterpart (state was re-encoded, for example).
+    """
+    states, modules = {}, {}
+    for side in ("gate", "gold"):
+        run_yosys(f"read_json {side}.json; techmap; opt -fast; dffunmap; simplemap; opt_clean; write_json {side}_bits.json", work)
+        data = json.loads((work / f"{side}_bits.json").read_text())
+        modules[side] = data["modules"][side]
+        states[side] = cut_registers(modules[side], set(states["gate"]) if side == "gold" else None)
+    gold, gate = states["gold"], states["gate"]
+    if set(gate) - set(gold) or any(gold[n][2] != gate[n][2] for n in gate):
+        return None
+    for side, module in modules.items():
+        ports, state = module["ports"], states[side]
+        clk = ports.pop("clk", None)
+        pins = {}
+        for p in sorted(ports):
+            for k, b in enumerate(ports[p]["bits"]):
+                pins[f"{'i' if ports[p]['direction'] == 'input' else 'o'}_{p}_{k}"] = (ports[p]["direction"], b)
+        for n in sorted(gold):
+            if n in state:
+                pins[f"i_state_{n}"] = ("input", state[n][1])
+            elif side == "gate":                     # dropped by synthesis: must not matter in the reference either
+                pins[f"i_state_{n}"] = ("input", None)
+        for n in sorted(gate):
+            pins[f"o_next_{n}"] = ("output", state[n][0])
+        free = 1 + max(b for v in module["netnames"].values() for b in v["bits"] if isinstance(b, int))
+        order = sorted(pins)
+        module["ports"] = {f"p{k}_": dict(direction=pins[n][0], bits=[free + k if pins[n][1] is None else pins[n][1]])
+                           for k, n in enumerate(order)}
+        module["netnames"] = {p: dict(hide_name=0, bits=v["bits"], attributes={}) for p, v in module["ports"].items()}
+        (work / f"{side}_cut.json").write_text(json.dumps(dict(modules={side: module})))
+        run_yosys(f"read_json {side}_cut.json; hierarchy -top {side}; opt_clean; setundef -undriven -zero; aigmap; opt_clean; "
+                  f"write_aiger {side}.aig", work)
+    outputs = sum(v["direction"] == "output" for v in modules["gold"]["ports"].values())
+    text = subprocess.run(["timeout", "1800", "yosys-abc", "-c", "&read gold.aig; &ps; &cec -v gate.aig"], cwd=work, text=True,
+                          stdout=subprocess.PIPE).stdout
+    (work / "cec.log").write_text(text)
+    proved = "Networks are equivalent" in text
+    return dict(method="cec", points=outputs, registers=len(gate), dropped=len(gold) - len(gate),
+                proven=outputs if proved else 0, by_reachability=0, unproven=0 if proved else outputs)
+
+
 def miter(data: dict) -> dict:
     """Merge every matched pair onto the reference and flag the pairs that are still open."""
     module = data["modules"]["eq"]
@@ -129,18 +198,21 @@ def prove(run: Path) -> dict:
     data = json.loads((work / "raw.json").read_text())
     removed = 0 if synchronous else tie_clicks(data["modules"][name])
     (work / "raw.json").write_text(json.dumps(data))
-    # Only names of the source survive as matching points; generated names coincide by accident.
-    private = r"rename -hide w:_*_"
-    run_yosys(f"read_json raw.json; hierarchy -top {name}; flatten; proc; opt_clean; {private}; opt -full -nosdff; opt_clean; "
+    run_yosys(f"read_json raw.json; hierarchy -top {name}; flatten; proc; opt_clean; opt -full -nosdff; opt_clean; "
               f"rename {name} gate; write_json gate.json; design -reset; "
               f'read_verilog "{run.resolve() / "rtl" / (top + "_sync.v")}"; hierarchy -top {top}_sync; proc; flatten; '
-              f"opt_clean; {private}; rename {top}_sync gold; write_json gold.json", work)
+              f"opt_clean; rename {top}_sync gold; write_json gold.json", work)
     for side in ("gate", "gold"):
         data = json.loads((work / f"{side}.json").read_text())
         reset_to_init(data["modules"][side])
         (work / f"{side}.json").write_text(json.dumps(data))
+    head = dict(bench=result["bench"], variant=result["variant"], platform=plat.name, controllers=removed)
+    out = combinational(work)
+    if out and not out["unproven"]:
+        return dict(**head, **out, seconds=round(time.time() - begin, 1))
+    # Only names of the source survive as matching points; generated names coincide by accident.
     log = run_yosys(
-        "read_json gate.json; read_json gold.json; splitnets -ports -format []; techmap; opt -fast; dffunmap; simplemap; "
+        "read_json gate.json; read_json gold.json; rename -hide */w:_*_; splitnets -ports -format []; techmap; opt -fast; dffunmap; simplemap; "
         "opt_clean; equiv_make gold gate eq; hierarchy -top eq; opt_clean; equiv_struct; equiv_simple; "
         "equiv_induct; equiv_status; write_json eq.json", work)
     (work / "lec.log").write_text(log)
@@ -157,7 +229,7 @@ def prove(run: Path) -> dict:
         (work / "pdr.log").write_text(text)
         if "Property proved" in text:
             reachability, bad = bad, 0
-    return dict(bench=result["bench"], variant=result["variant"], platform=plat.name, controllers=removed, points=total,
+    return dict(**head, method="induction", points=total,
                 proven=good, by_reachability=reachability, unproven=bad, seconds=round(time.time() - begin, 1))
 
 

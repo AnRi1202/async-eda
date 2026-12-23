@@ -1,6 +1,6 @@
 """Run many flow.py / gatesim.py jobs side by side, resuming where an earlier batch stopped.
 
-  /usr/bin/python3 backend/desync/batch.py --platform sky130hd --set sync|main|ablation|sim [--jobs 3] [bench ...]
+  /usr/bin/python3 backend/desync/batch.py --platform sky130hd --set sync|main|ablation|dse|plain|sim [--jobs 3] [bench ...]
 """
 
 from __future__ import annotations
@@ -22,6 +22,9 @@ VARIANTS = {
              ("scc_min", ["--policy", "scc"])],
     "ablation": [("level_direct", ["--policy", "level", "--mode", "direct"]),
                  ("scc_direct", ["--policy", "scc", "--mode", "direct"])],
+    "dse": [(f"greedy{k}_min_cts", ["--policy", "greedy", "--regions", str(k), "--stop", "cts"]) for k in (2, 3, 4, 6, 9, 14, 24)]
+           + [(f"{p}_min_cts", ["--policy", p, "--stop", "cts"]) for p in ("single", "level", "scc")],
+    "plain": [("level_min_plain_cts", ["--policy", "level", "--plain-delay", "--stop", "cts"])],
 }
 ONE_SCC = {"gcd", "riscv32i"}                 # every policy yields the same single region
 
@@ -43,6 +46,7 @@ def main() -> int:
     ap.add_argument("--platform", default="sky130hd")
     ap.add_argument("--set", default="sync", choices=(*VARIANTS, "sim"))
     ap.add_argument("--jobs", type=int, default=3)
+    ap.add_argument("--threads", type=int, default=1)
     ap.add_argument("--corners", nargs="*", default=["typ"])
     a = ap.parse_args()
     base = ROOT / "build/desync" / a.platform
@@ -57,7 +61,7 @@ def main() -> int:
         for tag, extra in VARIANTS[a.set]:
             if b in ONE_SCC and tag not in ("sync", "level_min", "level_direct"):
                 continue
-            jobs.append((f"{b}/{tag}", ["backend/desync/flow.py", b, "--platform", a.platform, *extra],
+            jobs.append((f"{b}/{tag}", ["backend/desync/flow.py", b, "--platform", a.platform, "--threads", str(a.threads), *extra],
                          base / b / tag / "result.json", base / b / f"{tag}.log"))
     failed = 0
     with ThreadPoolExecutor(a.jobs) as pool:
