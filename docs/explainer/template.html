@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8"><title>非同期化の領域と周期</title>
+<meta name="claude:search" content="Japanese explainer of desynchronisation: how grouping flip-flops into self-timed regions sets the cycle time of a bundled-data circuit. Sliders change logic delays and the partition, three timing strips show the clicks and the critical cycle. Below are measured results of routed designs in two open process kits. Deep blue ground, thin white type, pink highlights.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@300;400;600&family=Zen+Kaku+Gothic+New:wght@400;500;700&display=swap">
+<style>
+:root{color-scheme:dark;--bg:#0a2540;--deep:#071b30;--lift:#123557;--ink:#fff;--soft:#c3d5e6;--sky:#8fd3ff;--pink:#ff5c8a;--line:#33557a}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:400 16px/1.75 "Hanken Grotesk","Zen Kaku Gothic New","Hiragino Sans",sans-serif;overflow-x:clip}
+.band{padding:clamp(28px,4vw,64px) max(5vw,16px)}.in{max-width:1240px;margin:auto}
+.deep{background:var(--deep)}.lift{background:var(--lift)}
+h1{font-weight:300;font-size:clamp(32px,5vw,52px);line-height:1.2;margin:0 0 12px;max-width:20em;text-wrap:balance}
+h2{font-weight:300;font-size:clamp(26px,3.4vw,38px);line-height:1.3;margin:0 0 14px;max-width:24em;text-wrap:balance}
+p{max-width:44em;margin:0 0 14px;color:var(--soft)}b{font-weight:600;color:var(--ink)}
+svg{display:block;width:100%}svg text{font-family:inherit}
+.top{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:20px 40px;align-items:end;margin:18px 0 8px}
+.big{font-weight:300;font-size:clamp(52px,8vw,92px);line-height:1}.big small{font-size:.3em;margin-left:.2em}
+fieldset{border:0;padding:0;margin:0;display:flex;flex-wrap:wrap;gap:8px}legend{padding:0;margin-bottom:6px;color:var(--soft);font-size:14px}
+.seg label{cursor:pointer}.seg input{position:absolute;opacity:0}
+.seg span{display:flex;align-items:center;min-height:44px;padding:0 16px;border:1px solid var(--line);border-radius:22px;font-size:15px}
+.seg input:checked+span{background:#fff;color:#0a2540;border-color:#fff;font-weight:600}.seg input:focus-visible+span{outline:3px solid var(--sky);outline-offset:2px}
+.sliders{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px 28px;margin-top:18px}
+.sliders label{display:block;font-size:14px;color:var(--soft)}.sliders output{color:#fff;font-weight:600;float:right}
+input[type=range]{width:100%;height:44px;margin:0;accent-color:var(--sky);display:block}
+.why{font-size:17px;color:#fff;max-width:none;margin:10px 0 0}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,400px),1fr));gap:32px 56px;align-items:start}
+.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:15px;font-variant-numeric:tabular-nums}
+th{font-weight:400;text-align:right;color:var(--soft);padding:8px 10px;border-bottom:1px solid var(--line);white-space:nowrap}td{text-align:right;padding:8px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
+th:first-child,td:first-child{text-align:left;padding-left:0}.note{font-size:14px;margin-top:12px}
+.left th,.left td{text-align:left;white-space:normal;vertical-align:top}
+.keys{display:flex;flex-wrap:wrap;gap:20px 56px;margin:6px 0 20px}.keys div{max-width:15em;font-size:14px;color:var(--soft);line-height:1.5}.keys strong{display:block;font-weight:300;font-size:44px;line-height:1.1;color:#fff}
+.bar{display:grid;grid-template-columns:7.5em minmax(0,1fr);gap:4px 14px;align-items:center;margin:0 0 14px;font-size:15px}.bar i{display:block;height:16px;border-radius:0 4px 4px 0;background:var(--sky);margin:2px 0}
+.bar span{display:grid;grid-template-columns:minmax(0,1fr) 4.2em;gap:8px;align-items:center;font-size:14px}
+ul{padding-left:1.2em;margin:0;max-width:44em;color:var(--soft)}li{margin-bottom:8px}a{color:var(--sky)}
+</style></head><body>
+<section class="band"><div class="in">
+<h1>領域を細かく切るほど、応答の順番待ちが周期を延ばす</h1>
+<p>FF を A・B・C の 3 段に分け、クロックの代わりに隣どうしの合図で動かす回路です。A の値は B を飛び越えて C でも使います。切り方と論理の遅延を変えて、クリック（取り込み）の時刻を見てください。</p>
+<div class="top"><fieldset class="seg" id="part"><legend>領域の切り方</legend></fieldset><div><div class="big" id="cyc"></div></div></div>
+<svg id="wave" role="img" aria-label="各領域のクリック時刻と周期を決める閉路"></svg>
+<p class="why" id="why"></p>
+<div class="sliders" id="sl"></div>
+<p class="note">要求の遅延線は、論理の遅延に 20 % を足した長さです。桃色の線が、いま周期を決めている閉路です。</p>
+</div></section>
+<section class="band deep"><div class="in two"><div>
+<h2>要求は遅延線で待ち、応答は順番を守らせる</h2>
+<p><b>要求</b>は「値が届いた」という合図です。論理より遅く着くように遅延線を通します。<b>応答</b>は「取り込んだ」という合図で、これが来るまで送り手は次の値を出せません。</p>
+<p>A は B の応答を待ち、B は C の応答を待ちます。C が A からの遅い値を待っている間、この順番待ちが A まで伝わります。飛び越す段が増えるほど列が長くなります。</p>
+<p>A と B を 1 つの領域にすると、2 つは同時に動くので応答が 1 段減ります。全部まとめると応答は要らなくなり、最も速くなります。その代わり、全 FF が同時に切り替わります。</p>
+</div><div class="scroll"><table class="left"><thead><tr><th>条件</th><th>意味</th></tr></thead><tbody>
+<tr><td>トークンのない閉路がない</td><td>どこかで必ず次のクリックが起き、止まらない</td></tr>
+<tr><td>辺のトークンは 1 以下</td><td>要求が前の要求を追い越さない</td></tr>
+<tr><td>行きの道と帰りの道がある</td><td>依存ごとに「取り込む前に届く」「取り込むまで変わらない」が順序で決まる</td></tr>
+<tr><td>行きの道 ≥ 論理 × 1.2</td><td>配線後の寄生で測り、20 % の余裕を求める</td></tr>
+</tbody></table><p class="note">4 つがそろうと、各 FF が k 回目のクリックで取り込む値は、同期版の k サイクル目と一致します。前の 3 つは、生成した Verilog を別のプログラムが読み戻して調べます。</p></div></div></section>
+<!--RESULTS-->
+<script>
+{const $=i=>document.getElementById(i),NS="ABC";
+const parts=[["A | B | C",[0,1,2]],["AB | C",[0,0,1]],["A | BC",[0,1,1]],["ABC",[0,0,0]]];
+const S=[["ab","論理 A → B",2.0,.5,5],["bc","論理 B → C",1.5,.5,5],["ac","論理 A → C（B を飛び越す）",3.0,.5,5],["a","応答 1 段の遅延",.9,.2,2]];
+const v={};S.forEach(s=>v[s[0]]=s[2]);let pick=0;
+$("part").insertAdjacentHTML("beforeend",parts.map((p,i)=>`<label><input type="radio" name="p" id="p${i}" value="${i}"${i?"":" checked"}><span>${p[0]}</span></label>`).join(""));
+$("sl").innerHTML=S.map(s=>`<label for="s-${s[0]}">${s[1]}<output id="o-${s[0]}"></output><input type="range" id="s-${s[0]}" min="${s[3]}" max="${s[4]}" step="0.1" value="${s[2]}"></label>`).join("");
+function edges(w){const need={};[[0,1,v.ab],[1,2,v.bc],[0,2,v.ac]].forEach(([i,j,d])=>{const k=w[i]+","+w[j];if(!need[k]||need[k].d<d*1.2)need[k]={i:w[i],j:w[j],d:d*1.2,n:NS[i]+"→"+NS[j]}});
+const E=[];Object.values(need).forEach(q=>{E.push({s:q.i,t:q.j,m:1,d:q.d,n:"要求 "+q.n});if(q.i!==q.j)E.push({s:q.j,t:q.i,m:0,d:v.a,n:"応答 "+name(w,q.j)+"→"+name(w,q.i)})});return E}
+const name=(w,r)=>w.map((x,i)=>x===r?NS[i]:"").join("");
+function critical(E,n){let best={r:0,c:[]};const go=(at,start,c,seen)=>{for(const e of E)if(e.s===at){if(e.t===start){const C=[...c,e],m=C.reduce((x,y)=>x+y.m,0),r=m?C.reduce((x,y)=>x+y.d,0)/m:0;if(r>best.r+1e-9)best={r,c:C}}else if(e.t>start&&!seen.has(e.t))go(e.t,start,[...c,e],new Set([...seen,e.t]))}};for(let s=0;s<n;s++)go(s,s,[],new Set([s]));return best}
+function run(E,n,K){const T=[Array(n).fill(0)];for(let k=1;k<=K;k++){const t=Array(n).fill(0);for(let r=0;r<=n;r++)E.forEach(e=>{t[e.t]=Math.max(t[e.t],(e.m?T[k-1]:t)[e.s]+e.d)});T.push(t)}return T}
+function draw(){const w=parts[pick][1],n=Math.max(...w)+1,E=edges(w),best=critical(E,n),K=60,T=run(E,n,K),W=$("wave").clientWidth||900,H=310,L=W<560?46:70,span=16,t0=T[40][0]-1.2,x=t=>L+(t-t0)*(W-L-14)/span;
+S.forEach(s=>$("o-"+s[0]).textContent=v[s[0]].toFixed(1)+" ns");
+$("cyc").innerHTML=best.r.toFixed(1)+"<small>ns 周期</small>";
+const y=[88,176,258],h=[56,44,44];let g=`<defs><marker id="pk" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="9" markerHeight="9" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0L8,4L0,8z" fill="#ff5c8a"/></marker><marker id="sk" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0L8,4L0,8z" fill="#6da9d2"/></marker></defs>`;
+for(let i=0;i<3;i++){g+=`<rect x="${L}" y="${y[i]-h[i]/2}" width="${W-L}" height="${h[i]}" fill="${["#1b4a78","#164067","#123557"][i]}"/><text x="0" y="${y[i]+9}" fill="#fff" font-size="28" font-weight="300">${NS[i]}</text>`}
+for(let t=0;t<=span;t+=2)g+=`<text x="${x(t0+t)}" y="${H-2}" fill="#c3d5e6" font-size="13" text-anchor="middle">${t}</text>`;
+g+=`<text x="0" y="${H-2}" fill="#c3d5e6" font-size="13">ns</text>`;
+const mid=r=>y[w.indexOf(r)],low=r=>y[w.lastIndexOf(r)],inC=new Set(best.c);
+const seg=(e,k)=>{const a=T[k-e.m][e.s],b=a+e.d;if(a<t0-2||b>t0+span)return"";const hot=inC.has(e),c=hot?"#ff5c8a":"#6da9d2";let p;
+if(e.s===e.t){const Y=mid(e.s)-h[w.indexOf(e.s)]/2;p=`M${x(a)},${Y} C${x(a)+10},${Y-26} ${x(b)-10},${Y-26} ${x(b)},${Y}`}
+else{const dn=e.s<e.t,Y0=dn?low(e.s)+10:mid(e.s)-10,Y1=dn?mid(e.t)-12:low(e.t)+14;p=`M${x(a)},${Y0} L${x(b)},${Y1}`}
+return`<path d="${p}" fill="none" stroke="${c}" stroke-width="${hot?3:1.4}" ${e.m?"":'stroke-dasharray="6 4"'} marker-end="url(#${hot?"pk":"sk"})"/>`};
+for(let k=30;k<K;k++)E.filter(e=>!inC.has(e)).forEach(e=>g+=seg(e,k));for(let k=30;k<K;k++)best.c.forEach(e=>g+=seg(e,k));
+for(let k=30;k<=K;k++)w.forEach((r,i)=>{const X=x(T[k][r]);if(X>=L&&X<=W-4)g+=`<rect x="${X-2.5}" y="${y[i]-h[i]/2}" width="5" height="${h[i]}" fill="#fff"/>`});
+$("wave").setAttribute("viewBox",`0 0 ${W} ${H}`);$("wave").style.height=H+"px";$("wave").innerHTML=g;
+const m=best.c.reduce((q,e)=>q+e.m,0);$("why").textContent=best.c.map(e=>`${e.n} ${e.d.toFixed(1)}`).join(" ＋ ")+(m>1?`、トークン ${m} 個で割る`:"")+` ＝ ${best.r.toFixed(1)} ns`}
+$("part").addEventListener("change",e=>{pick=+e.target.value;draw()});
+S.forEach(s=>$("s-"+s[0]).addEventListener("input",e=>{v[s[0]]=+e.target.value;draw()}));
+const ro=new ResizeObserver(()=>{if($("wave").clientWidth!==ro.w){ro.w=$("wave").clientWidth;draw()}});ro.observe($("wave"));draw();
+}
+</script></body></html>
