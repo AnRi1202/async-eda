@@ -91,7 +91,7 @@ def routed() -> str:
     return f"""<section class="band lift"><div class="in"><h2>典型コーナーでは、同期版より遅い</h2>
 <div class="keys">{''.join(f'<div><strong>{a}</strong>{b}</div>' for a, b in keys)}</div>
 <p>同期版は、典型コーナーで配線後に動く最短の周期です。非同期版は、20 % の遅延マージン、出力の受け渡し、領域間の応答の分だけ長くなります。</p>
-<div class="scroll"><table><thead><tr><th>設計（sky130、配線後）</th><th>同期 [ns]</th><th>単一 [ns]</th><th>選択 領域数</th><th>[ns]</th><th>段ごと 領域数</th><th>[ns]</th></tr></thead><tbody>{''.join(lines)}</tbody></table></div></div></section>"""
+<div class="scroll"><table><thead><tr><th rowspan="2">設計</th><th>同期</th><th>単一領域</th><th colspan="2">周期を見て選ぶ</th><th colspan="2">段ごと</th></tr><tr><th>周期 ns</th><th>周期 ns</th><th>領域</th><th>周期 ns</th><th>領域</th><th>周期 ns</th></tr></thead><tbody>{''.join(lines)}</tbody></table></div><p class="note">sky130、配線後の寄生で測った値。</p></div></section>"""
 
 
 def corners() -> str:

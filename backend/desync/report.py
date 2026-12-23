@@ -65,7 +65,8 @@ def run_row(d: Path) -> dict | None:
             row[f"peak_toggles{tag}"] = first["power"]["peak_toggles_100ps"]
     lec = load(d / "lec.json")
     if lec:
-        row.update(lec=f"{lec['proven']}/{lec['points']}", lec_method=lec.get("method", "induction"))
+        row.update(lec=f"{lec['points'] - lec['unproven']}/{lec['points']}",
+                   lec_method=lec["method"] + ("+pdr" if lec["by_reachability"] else ""))
     row["seconds"] = r["seconds"]
     return row
 

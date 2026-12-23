@@ -2,8 +2,10 @@ bench	variant	platform	target_ns	regions	area_um2	control_um2	delay_um2	cycle_ns
 pipe4	sync	sky130hd	2		1869	0	0	1.607	49/49	cec	61								
 pipe4	single_min	sky130hd	2	1	2106	135.1	93.84	2.252			123	5	11	2	2.013	0.2624	0.4374	0.8451	3.138
 pipe4	timed_min	sky130hd	2	2	2146	172.7	72.57	2.482			135	6	2	2	2.013	0.2762	0.4319	0.913	3.121
+pipe4	level_min	sky130hd	2	4	2452	277.8	98.84	3.367			254	10	19	5	2.759	0.3302	1.045	0.9223	3.1
 spi	sync	sky130hd	1.5		1320	0	0	1.439	35/35	cec	54								
-gcd	sync	sky130hd	2.8		3896	0	0	2.845	52/53	induction	240								
+spi	single_min	sky130hd	1.5	1	1610	135.1	105.1	2.225			304	5	14	8	1.901	0.4278	0.4374	0.7769	3.353
+gcd	sync	sky130hd	2.8		3896	0	0	2.845	53/53	induction+pdr	240								
 uart	sync	sky130hd	2.5		5781	0	0	2.431	94/94	cec	165								
 fpadd	sync	sky130hd	3.5		1.456e+04	0	0	3.47	239/239	cec	267								
 jpeg_qnr	sync	sky130hd	2.9		2.954e+04	0	0	2.904			696								
