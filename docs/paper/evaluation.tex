@@ -87,6 +87,11 @@ and \SkySingleEnergy{} times the energy per token (geometric means). With timing
 rest is the output handshake, which cannot overlap with the computation of an output, the acknowledge latency between regions, and
 data paths that are optimised less tightly.
 
+Clocking the phase flip-flop in front of the click tree matters. With the phase flip-flop as one
+more leaf of the tree, the same \TreeRuns{} configurations with several regions have cycle times that are \TreeGain\,\% longer
+(geometric mean over the five smaller designs), because every acknowledge includes an insertion delay; with one region the
+difference is \TreeGainOne\,\%.
+
 Splitting a design spreads its switching activity. The peak number of transitions in a window of 100\,ps
 is \SkySinglePeak{} times that of the synchronous circuit with one region, and \SkyTimedPeak{} and \SkyLevelPeak{} times with timing-driven regions
 and levels.

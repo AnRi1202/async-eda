@@ -110,7 +110,8 @@ def normalize(sources: Iterable[str | Path], top: str, out_dir: str | Path, *, c
     folders = [str(Path(i).resolve()) for i in includes]
     if any(c.isspace() for f in folders for c in f):
         raise ValueError("yosys cannot read include directories with spaces in their path")
-    flags = "".join(f" -I{f}" for f in folders)               # yosys would take quotes as part of the name + "".join(f" -D{d}" for d in defines)
+    # yosys would take quotes as part of the name
+    flags = "".join(f" -I{f}" for f in folders) + "".join(f" -D{d}" for d in defines)
     reads = " ".join(f'"{Path(s).resolve()}"' for s in sources)
     chparam = "".join(f" -chparam {k} {v}" for k, v in (params or {}).items())
     run_yosys(f"read_verilog -sv{flags} {reads}; hierarchy -check -top {top}{chparam}; proc; flatten; "
@@ -204,7 +205,8 @@ def normalize(sources: Iterable[str | Path], top: str, out_dir: str | Path, *, c
         module["netnames"][name] = dict(hide_name=0, bits=bits, attributes={})
     (out / "marked.json").write_text(json.dumps({"modules": {f"{top}_sync": module}}))
     result = out / f"{top}_norm.json"
-    run_yosys("read_json marked.json; opt -full -nosdff; opt_clean -purge; check -assert; "
+    # An x of the source may be resolved differently in every synthesis run: fix it in the reference.
+    run_yosys("read_json marked.json; opt -full -nosdff; setundef -undriven -zero; opt -full -nosdff; opt_clean -purge; check -assert; "
               f"write_json {result.name}; write_verilog -noattr {top}_sync.v", out)
     for tmp in ("marked.json", "flat.json"):
         (out / tmp).unlink()

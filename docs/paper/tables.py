@@ -148,6 +148,12 @@ def main() -> None:
     n["CycleErrMean"], n["CycleErrMax"] = (fmt(100 * f(err), ".1f") if err else "--" for f in (statistics.mean, max))
     n["MinMargin"] = fmt(min((100 * num(r, "margin") for r in asynchronous), default=None), ".0f")
     n["Attempts"] = fmt(statistics.mean(float(r["attempts"]) for r in asynchronous) if asynchronous else None, ".1f")
+    pairs = [(float(o["cycle_ns"]) / float(q["cycle_ns"]), q["regions"] == o["regions"] == "1")
+             for o in read("sky130hd phase in click tree.tsv") if (q := sky.get(o["bench"], {}).get(o["variant"]))]
+    several, one = [r for r, single in pairs if not single], [r for r, single in pairs if single]
+    n["TreeRuns"] = str(len(several))
+    for key, ratios in (("TreeGain", several), ("TreeGainOne", one)):
+        n[key] = f"{100 * (statistics.geometric_mean(ratios) - 1):.0f}" if ratios else "--"
     faults = [f for p in ("sky130hd", "gf180") for f in read(f"{p} delay faults.tsv")]
     n["FaultRuns"], n["FaultPoints"] = str(len(faults)), str(sum(int(f["points"]) for f in faults))
     n["FaultEscapes"] = str(sum(int(f["failures_above_prediction"]) for f in faults))

@@ -39,7 +39,7 @@ def tie_clicks(module: dict) -> int:
     top = 1 + max(b for n in module["netnames"].values() for b in n["bits"] if isinstance(b, int))
     clicks = {}
     for name, c in cells.items():
-        if re.fullmatch(r"u_ctl_\w+\.u_fire", name):
+        if re.fullmatch(r"u_ctl_\w+\.u_(fire|tree)", name):
             out = [p for p, d in c["port_directions"].items() if d == "output"]
             clicks[name] = c["connections"][out[0]][0]
     for name in [n for n in cells if n.startswith(("u_ctl_", "u_dly_"))]:
@@ -53,7 +53,7 @@ def tie_clicks(module: dict) -> int:
         for pin, bits in c["connections"].items():
             c["connections"][pin] = [clk[0] if b in dead else b for b in bits]
     module["netnames"] = {n: v for n, v in module["netnames"].items() if not dead & set(v["bits"])}
-    return len(clicks)
+    return sum(name.endswith("u_fire") for name in clicks)
 
 
 def reset_to_init(module: dict) -> None:

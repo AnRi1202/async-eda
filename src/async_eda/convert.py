@@ -57,6 +57,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--reset", help="reset port; found automatically if it is an asynchronous reset")
     ap.add_argument("--reset-low", action=argparse.BooleanOptionalAction, default=None)
     ap.add_argument("--include", action="append", default=[], type=Path)
+    ap.add_argument("--define", action="append", default=[], metavar="NAME[=VALUE]")
     ap.add_argument("--param", action="append", default=[], metavar="NAME=VALUE")
     ap.add_argument("--policy", default="timed", choices=(*POLICIES, "timed"))
     ap.add_argument("--regions", type=int, help="number of regions for --policy greedy")
@@ -76,7 +77,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def convert(a: argparse.Namespace) -> int:
-    norm = normalize(a.sources, a.top, a.out, clock=a.clock, reset=a.reset, reset_low=a.reset_low, includes=[i.resolve() for i in a.include],
+    norm = normalize(a.sources, a.top, a.out, clock=a.clock, reset=a.reset, reset_low=a.reset_low, includes=[i.resolve() for i in a.include], defines=a.define,
                      params={k: int(v) for k, v in (p.split("=") for p in a.param)})
     module = json.loads(norm.read_text())["modules"][f"{a.top}_sync"]
     design = analyze(module)

@@ -32,7 +32,10 @@ with the registers that became constant. The dependency graph is computed at wor
 
 \subsection{Controllers and delay lines}
 A controller with $n$ peers consists of a phase flip-flop, $n$ exclusive-(n)or gates and an
-AND tree. A delay line of $N$ units uses $\lfloor N/6\rfloor$ delay cells and $N\bmod 6$ clock buffers.
+AND tree. The click gate exists twice, with the same inputs: one copy clocks the phase
+flip-flop, the other drives the click tree of the region. An acknowledge then does not wait
+for the insertion delay of the tree. The time between the two copies (some tens of picoseconds) is
+measured in the layout and charged to the data paths. A delay line of $N$ units uses $\lfloor N/6\rfloor$ delay cells and $N\bmod 6$ clock buffers.
 Delay cells give the most delay per area, buffers the resolution of \UnitSky\,ns
 (sky130) and \UnitGf\,ns (gf180). In gf180 the cells delay falling edges by up to 37\,\% more than
 rising ones. As a two-phase request alternates between both, the slower edge would set
@@ -47,7 +50,7 @@ $\lambda=\max(T(1+m),\lambda^\ast)$. No cycle is negative, and the lightest cycl
 $i\to j$ is the time by which $D_{ij}(1+m)$ may grow without raising the cycle time above $\lambda$. The layout
 tool gets the resulting limit on $D_{ij}$ as a maximum path delay. Without it, it stops optimising as soon as a path fits
 into $T$. Controllers and lines
-are protected from resizing; phase registers are free to join the clock trees.
+are protected from resizing.
 
 Controllers form structural loops. A static timing analyser cuts every loop at an edge
 of its own choice, and the delay of this edge disappears from path reports and

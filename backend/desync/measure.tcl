@@ -9,7 +9,7 @@ if {[info exists ::env(NETLIST)]} { write_verilog $out/final.v }
 # Controllers form structural loops (click -> phase -> comparator -> click). The timer cuts
 # each loop at an edge of its own choice, whatever set_disable_timing says, and the delay of
 # that edge is lost: request paths vanish and SDF entries become zero. Split every click gate
-# in this session instead. u_fire keeps the input pins and their wires; u_root drives the
+# in this session instead. u_fire (u_tree) keeps the input pins and their wires; u_root (u_troot) drives the
 # click net with the same cell. flow.py makes the matching change in the SPEF.
 set block [ord::get_db_block]
 set net [odb::dbNet_create $block aeda_root]
@@ -17,9 +17,9 @@ set port [odb::dbBTerm_create $net aeda_root]
 $port setIoType INPUT
 foreach root [$block getInsts] {
     set name [$root getName]
-    if {![string match "u_ctl_*u_fire" $name]} { continue }
+    if {![string match "u_ctl_*u_fire" $name] && ![string match "u_ctl_*u_tree" $name]} { continue }
     $root setDoNotTouch 0
-    $root rename [string map {u_fire u_root} $name]
+    $root rename [string map {u_fire u_root u_tree u_troot} $name]
     set probe [odb::dbInst_create $block [$root getMaster] $name]
     foreach it [$root getITerms] {
         set pin [[$it getMTerm] getName]

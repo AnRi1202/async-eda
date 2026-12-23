@@ -94,8 +94,10 @@ def orfs(plat: Platform, top: str, nick: str, variant: str, files: list[Path], s
     return ROOT / "build/orfs/results" / plat.name / nick / variant
 
 
-def clocks(plat: Platform, net: Network, period: float, root: str = "u_fire") -> list[str]:
-    lines = [f"create_clock -name ck_{n} -period {period} [get_pins u_ctl_{n}.{root}/{plat.out}]" for n in net.nodes]
+def clocks(plat: Platform, net: Network, period: float, roots: tuple[str, str] = ("u_fire", "u_tree")) -> list[str]:
+    """One clock per controller, with the gates of the phase register and of the click tree as its sources."""
+    lines = [f"create_clock -name ck_{n} -period {period} [get_pins -quiet {{{' '.join(f'u_ctl_{n}.{r}/{plat.out}' for r in roots)}}}]"
+             for n in net.nodes]
     return lines + ["set_propagated_clock [all_clocks]", f"create_clock -name ck_io -period {period}",
                     "set_input_delay 0 -clock ck_io [all_inputs]", "set_output_delay 0 -clock ck_io [all_outputs]"]
 
@@ -130,23 +132,54 @@ def place_sdc(plat: Platform, net: Network, period: float, credit: float, path: 
 
 
 def cut_spef(plat: Platform, spef: Path, out: Path) -> None:
-    """Move the output pin of every click gate to its u_root twin (see measure.tcl)."""
+    """Move the output pin of every click gate to its twin (see measure.tcl)."""
     text = spef.read_text()
-    fires = re.findall(r"^\*(\d+) (u_ctl_\S*?)u_fire$", text, re.M)
+    fires = re.findall(r"^\*(\d+) (u_ctl_\S*?u_)(fire|tree)$", text, re.M)
     top = 1 + max(int(n) for n in re.findall(r"^\*(\d+) \S+$", text, re.M))
-    new = {old: str(top + k) for k, (old, _) in enumerate(fires)}
-    names = "".join(f"*{new[old]} {prefix}u_root\n" for old, prefix in fires)
+    new = {old: str(top + k) for k, (old, *_) in enumerate(fires)}
+    twin = dict(fire="root", tree="troot")
+    names = "".join(f"*{new[old]} {prefix}{twin[gate]}\n" for old, prefix, gate in fires)
     text = text.replace("*NAME_MAP\n", "*NAME_MAP\n" + names, 1)
     text = re.sub(rf"\*(\d+):{plat.out}\b", lambda m: f"*{new.get(m[1], m[1])}:{plat.out}", text)
     out.write_text(text)
 
 
 def merge_sdf(cut: Path, out: Path) -> None:
-    """Give the click gates the delays of their u_root twins again."""
+    """Give the click gates the delays of their twins again."""
     text = cut.read_text()
-    text = re.sub(r" \(CELL\n  \(CELLTYPE \"[^\"]*\"\)\n  \(INSTANCE u_ctl_\S*u_fire\)\n.*?\n \)\n", "", text, flags=re.S)
+    text = re.sub(r" \(CELL\n  \(CELLTYPE \"[^\"]*\"\)\n  \(INSTANCE u_ctl_\S*u_(?:fire|tree)\)\n.*?\n \)\n", "", text, flags=re.S)
     text = re.sub(r"^ *\(INTERCONNECT aeda_root .*\n", "", text, flags=re.M)
-    out.write_text(text.replace("u_root", "u_fire"))
+    out.write_text(text.replace("u_root", "u_fire").replace("u_troot", "u_tree"))
+
+
+def tree_offsets(plat: Platform, net: Network, sdf: str) -> dict[object, tuple[float, float]]:
+    """Rising click of u_tree minus that of u_fire, whose inputs are the same two nets: wire and gate."""
+    wire = {(name, pin): float(v) for name, pin, v in re.findall(
+        r"\(INTERCONNECT \S+ (u_ctl_\w+?\\?\.u_(?:fire|tree))[./](\w+) \((?:[\d.]+:)*([\d.]+)\)", sdf)}
+    gate = {}
+    for name, body in re.findall(r"\(INSTANCE (u_ctl_\w+?\\?\.u_t?root)\)(.*?)\n \)", sdf, re.S):
+        gate[name] = {pin: float(v) for pin, v in re.findall(r"\(IOPATH (\w+) \w+ \((?:[\d.]+:)*([\d.]+)\)", body)}
+    out = {}
+    for n in net.nodes:
+        stem = next((name[:-7] for name in gate if re.fullmatch(rf"u_ctl_{n}\\?\.u_troot", name)), None)
+        if stem is None:                   # a controller without registers
+            out[n] = (0.0, 0.0)
+            continue
+        late = [gate[stem + "u_troot"][p] - gate[stem + "u_root"][p] + wire[stem + "u_tree", p] - wire[stem + "u_fire", p]
+                for p in plat.fire]
+        out[n] = (min(late), max(late))
+    return out
+
+
+def shift_to_tree(m: dict, offset: dict) -> None:
+    """Refer the data paths, measured between tree roots, to the clicks of the phase registers."""
+    zero = (0.0, 0.0)
+    for (i, j), need in m["required"].items():
+        a, b = offset.get(i, zero), offset.get(j, zero)
+        if need is not None:
+            m["required"][i, j] = need + (0.0 if i == j else a[1] - b[0])
+        if m["hold"][i, j] is not None:
+            m["hold"][i, j] += 0.0 if i == j else b[1] - a[0]
 
 
 def tree_latency(plat: Platform, bits: int) -> float:
@@ -197,13 +230,14 @@ def queries(plat: Platform, net: Network, module: dict, period: float, sdc: Path
         if net.gated(n) and stride == 1:
             arcs.append(("go", n))
             specs.append(f"-from [get_ports rst_n] -to {fire(n)}")
-    lines = clocks(plat, net, period, "u_root") + ["set_input_transition 0.08 [get_ports aeda_root]"]
+    lines = clocks(plat, net, period, ("u_root", "u_troot")) + ["set_input_transition 0.08 [get_ports aeda_root]"]
     if ideal:                              # after synthesis one gate drives all registers of a region
         design = analyze(module)
         lines = [x for x in lines if not x.startswith("set_propagated_clock")] + ["set_clock_transition 0.1 [all_clocks]"]
         for n in net.nodes:
             bits = sum(design.registers[r].width for r in net.groups[n]) if isinstance(n, int) and n < len(net.groups) else 0
             lines.append(f"set_clock_latency {tree_latency(plat, bits):.4f} [get_clocks ck_{n}]")
+            lines.append(f"set_clock_latency 0 [get_pins u_ctl_{n}.g.u_phase/CLK]")
     sdc.write_text("\n".join(lines) + "\n")
     # Makes the AND inputs legal path endpoints.
     Path(f"{sdc}.arcs").write_text("".join(f"set_min_delay 0 {s}\nset_max_delay {period} {s}\n" for s in specs))
@@ -236,9 +270,10 @@ def measure(plat: Platform, net: Network, module: dict, period: float, results: 
     if netlist:
         merge_sdf(out / "cut.sdf", out / "final.sdf")
     number = lambda s: float(s) if s not in ("", "INF") else None
+    sdf = (out / "cut.sdf").read_text()
     # Arcs end at the inputs of a click gate; its own delay comes from the twin that drives the net.
     fire = {}
-    for name, body in re.findall(r"\(INSTANCE u_ctl_(\w+?)\\?\.u_root\)(.*?)\n \)", (out / "cut.sdf").read_text(), re.S):
+    for name, body in re.findall(r"\(INSTANCE u_ctl_(\w+?)\\?\.u_root\)(.*?)\n \)", sdf, re.S):
         values = [float(v) for v in re.findall(r":([\d.]+):", " ".join(re.findall(r"IOPATH.*", body)))]
         fire[name] = (min(values), max(values))
     if stage == "synth":                   # as if every click gate drove a tree root only
@@ -249,6 +284,8 @@ def measure(plat: Platform, net: Network, module: dict, period: float, results: 
         for r in csv.DictReader(f, delimiter="\t"):
             key = (known.get(r["src"], r["src"]), known.get(r["dst"], r["dst"]))
             m["required"][key], m["hold"][key] = number(r["required"]), number(r["hold_need"])
+    if stage != "synth":
+        shift_to_tree(m, tree_offsets(plat, net, sdf))
     measured: dict[int, tuple] = {}
     with (out / "arcs.tsv").open() as f:
         for (kind, what), r in zip(arcs, csv.DictReader(f, delimiter="\t"), strict=True):
@@ -269,7 +306,7 @@ def measure(plat: Platform, net: Network, module: dict, period: float, results: 
         k, v = line.split("\t")
         m["summary"][k] = float(v)
     m["fire"] = {n: fire[str(n)] for n in net.nodes}
-    m["lines"] = line_delays(net, (out / "cut.sdf").read_text())
+    m["lines"] = line_delays(net, sdf)
     return m
 
 
