@@ -62,11 +62,34 @@ def _connect(ins, outs) -> tuple[str, str, int, int]:
     return ", ".join(conns), "", max(wi, 1), max(wo, 1)
 
 
+def _probe(design, regs: list[str], tag: int) -> str:
+    """Print the state of the registers ``regs``, tagged for ``state_logs``."""
+    names = {}
+    for net, v in design.module["netnames"].items():
+        if net[0] != "$":
+            wide = len(v["bits"]) > 1
+            for i, b in enumerate(v["bits"]):
+                names.setdefault(b, f"dut.\\{net} " + (f"[{i + v.get('offset', 0)}]" if wide else ""))
+    known = [names[b] for r in regs for b in reversed(design.module["cells"][r]["connections"]["Q"]) if b in names]
+    return f'$display("STATE {tag} %h", {{{", ".join(known)}}});' if known else ";"
+
+
+def state_logs(transcript: Path, design, groups: list[list[str]]) -> list[list[str]]:
+    """Per region, the sequence of register states printed by a probing bench."""
+    rows: dict[str, list[str]] = {}
+    for line in Path(transcript).read_text().splitlines():
+        if line.startswith("STATE "):
+            _, tag, value = line.split()
+            rows.setdefault(tag, []).append(value)
+    return [rows.get(str(k), []) for k in range(len(groups))]
+
+
 def sync_bench(module: dict, top: str, n: int, *, period: float = 10.0, gate: bool = False,
-               input_delay: float = 0.3) -> str:
+               input_delay: float = 0.3, probe=None) -> str:
     """Inputs change ``input_delay`` after the clock edge; outputs are sampled just before the next one."""
     ins, outs = data_ports(module)
     conn, _, wi, wo = _connect(ins, outs)
+    states = " #0.001 " + " ".join(_probe(probe[0], g, k) for k, g in enumerate(probe[1])) if probe else ""
     sdf = """
     reg [8*512-1:0] sdf; initial if ($value$plusargs("sdf=%s", sdf)) $sdf_annotate(sdf, dut);""" if gate else ""
     return f"""`timescale 1ns/1ps
@@ -81,7 +104,7 @@ module tb;
         #1 rst_n = 0; #100 rst_n = 1; t0 = $realtime;
         for (k = 0; k < {n}; k = k + 1) begin
             #({input_delay}) din = vec[k]; #({period / 2 - input_delay}) clk = 0;
-            #({period / 2 - 0.002}) $fdisplay(log, "%h", dout); #0.002 clk = 1;
+            #({period / 2 - 0.002}) $fdisplay(log, "%h", dout); #0.002 clk = 1;{states}
         end
         $fclose(log); $display("cycle_ns %f", ($realtime - t0) / {n}); $finish;
     end
@@ -90,10 +113,12 @@ endmodule
 
 
 def async_bench(module: dict, top: str, n: int, *, jitter: float = 0.0, seed: int = 1, gate: bool = False,
-                has_in: bool = True, setup: float = 0.0, limit: float = 1e6) -> str:
+                has_in: bool = True, setup: float = 0.0, limit: float = 1e6, probe=None) -> str:
     """``jitter``: maximum random pause (ns) of the sender and the receiver; 0 is an eager environment."""
     ins, outs = data_ports(module)
     conn, _, wi, wo = _connect(ins, outs)
+    states = "".join(f"\n    always @(dut.u_ctl_{k}.phase) if (rst_n) begin #0.001 {_probe(probe[0], g, k)} end"
+                     for k, g in enumerate(probe[1])) if probe else ""
     sdf = """
     reg [8*512-1:0] sdf; initial if ($value$plusargs("sdf=%s", sdf)) $sdf_annotate(sdf, dut);""" if gate else ""
     hs = ".hs_req_i(req), .hs_ack_o(iack), " if has_in else ""
@@ -125,7 +150,7 @@ module tb;
         end
         t1 = $realtime;
         $fclose(log); $display("cycle_ns %f", (t1 - t0) / {max(n - n // 4 - 1, 1)}); $finish;
-    end{sender}
+    end{sender}{states}
     initial #{limit} begin $display("TIMEOUT after %0d tokens", k); $finish; end
 endmodule
 """

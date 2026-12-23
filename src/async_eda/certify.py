@@ -55,6 +55,29 @@ def read_control(path: str | Path, top: str) -> dict:
         return json.loads((Path(tmp) / "x.json").read_text())["modules"][top]
 
 
+def check_network(edges: list[Edge], deps: set[tuple], sink, *, autonomous: bool = False) -> list[str]:
+    """Conditions C1-C3 on a comparator graph closed by the environment."""
+    cycle = token_free_cycle(edges)
+    if cycle:
+        return [f"C1 deadlock: token-free cycle through {cycle}"]
+    problems = [f"C2 {e.src} -> {e.dst}: place can hold more than one token" for e in unsafe_edges(edges)]
+    for i, j in sorted(deps, key=str):
+        if i == j:
+            if autonomous and not any((e.src, e.dst, e.tokens) == (i, i, 1) for e in edges):
+                problems.append(f"C3 {i}: autonomous region has no cycle delay")
+            continue
+        if autonomous:
+            problems.append(f"C3 {i} -> {j}: dependency outside an autonomous region")
+            continue
+        if min_tokens(edges, i, 1).get(j, 9) > (0 if i == IN else 1):
+            problems.append(f"C3 {i} -> {j}: capture is not ordered after launch")
+        # The holder of the data must not move on before the capture; outputs are held until hs_ack_i.
+        back = min_tokens(edges, OUT if j == sink else j, 1).get(i, 9)
+        if back > (1 if i == IN else 0):
+            problems.append(f"C3 {i} -> {j}: launch may overwrite before capture")
+    return problems
+
+
 def certify(path: str | Path, top: str) -> Certificate:
     m = read_control(path, top)
     ports, cells = m["ports"], m["cells"]
@@ -109,32 +132,7 @@ def certify(path: str | Path, top: str) -> Certificate:
     if sink:
         deps |= {(IN if s == IN else region[s], sink) for s in design.outputs}
 
-    autonomous = not env
-    cycle = token_free_cycle(edges)
-    if cycle:
-        problems.append(f"C1 deadlock: token-free cycle through {cycle}")
-    else:
-        for e in unsafe_edges(edges):
-            problems.append(f"C2 {e.src} -> {e.dst}: place can hold more than one token")
-        for i, j in sorted(deps, key=str):
-            if i == j:
-                if autonomous and Edge(i, i, 1) not in edges:
-                    problems.append(f"C3 {i}: autonomous region has no cycle delay")
-                continue
-            if autonomous:
-                problems.append(f"C3 {i} -> {j}: dependency outside an autonomous region")
-                continue
-            forward = 0 if i == IN else 1
-            if min_tokens(edges, i, 1).get(j, 9) > forward:
-                problems.append(f"C3 {i} -> {j}: capture is not ordered after launch")
-            # The holder of the data must not move on before the capture.
-            limit = 1 if i == IN else 0
-            if j == sink:                          # outputs are held until hs_ack_i
-                back = min_tokens(edges, OUT, 1).get(i, 9)
-            else:
-                back = min_tokens(edges, j, 1).get(i, 9)
-            if back > limit:
-                problems.append(f"C3 {i} -> {j}: launch may overwrite before capture")
+    problems += check_network(edges, deps, sink, autonomous=not env)
     return Certificate(len(set(region.values())), len(region), len([d for d in deps if d[0] != d[1]]),
                        sum(len(c["connections"]["peer"]) for c in nodes.values()),
                        sum(int(c["parameters"]["N"], 2) for c in lines.values()), problems)
