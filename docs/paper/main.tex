@@ -19,7 +19,7 @@ conversion systematic. (1)~The strongly connected components of the register
 graph are the finest partition into self-timed regions that needs no added
 storage. (2)~For a given partition, a maximum cycle ratio bounds the cycle time of
 \emph{every} correct control network from below, and the plain request/acknowledge
-network attains it; speed is thus decided by the partition alone. We use the bound
+network attains it; for a given controller, speed is thus decided by the partition. We use the bound
 to choose regions for a target cycle time. (3)~Bundling constraints may be met by any
 causal path, which lets us remove comparators and delay lines without losing speed.
 An independent checker re-derives the marked graph from the emitted

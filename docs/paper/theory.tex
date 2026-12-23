@@ -117,7 +117,7 @@ The edges of the direct network are those of the weighted graph itself.
 \end{proof}
 Two consequences follow. First, removing comparators or sharing delay lines
 cannot make the circuit faster than the direct network; control optimisation is
-about area and energy. Second, only the partition decides about speed. A
+about area and energy. Second, only the partition and the controller latency $a$ decide about speed; the latter is a matter of the cell and of its place in the clock tree (Section~\ref{sec:flow}). A
 dependency $i\to j$ costs at least
 $D_{ij}(1+m)+a\,\ell_{ij}$, where $\ell_{ij}$ is the number of dependencies on the
 longest path from $i$ to $j$: a value that skips many pipeline levels makes the

@@ -7,7 +7,7 @@
 ## Main results
 
 - **The smallest groups of registers (regions) are the strongly connected components of the register graph.** Any finer split deadlocks unless storage is added.
-- **The partition alone sets a lower bound on the cycle time.** No control network can beat the bound, and the plain request/acknowledge network practically reaches it. Optimising the control saves area, not time.
+- **The partition and the latency of one controller set a lower bound on the cycle time.** No arrangement of requests and acknowledges can beat the bound, and the plain request/acknowledge network practically reaches it. Optimising the control saves area, not time.
 - **More regions make the circuit slower.** One region is fastest; a finer split makes fewer registers switch at once. The `timed` policy keeps as many regions as a given cycle time allows.
 
 ## How it works
@@ -92,9 +92,10 @@ One request and acknowledge per dependency would take 10 comparators and 49 dela
 /usr/bin/python3 backend/desync/gatesim.py build/desync/sky130hd/uart/timed_min --power
 ```
 
-`flow.py` sizes the delay lines on the parasitics after clock-tree synthesis, routes the design, and checks B1 and B2 again on extracted parasitics. Two effects need care.
+`flow.py` sizes the delay lines on the parasitics after clock-tree synthesis, routes the design, and checks B1 and B2 again on extracted parasitics. Three effects need care.
 
 - **Static timing analysis cuts the control loops where it likes.** The delay of a cut arc then vanishes from path reports and from the SDF file. `flow.py` splits every click gate into an exit and an entry, measures the delay of each comparator arc, and adds them up on its own graph.
 - **The delay cells of gf180 are up to 37 % slower for falling than for rising edges.** A two-phase request alternates between both, so the slower one sets the period. The line is inverted halfway to balance them.
+- **A phase register inside the click tree delays every acknowledge by the insertion delay of the tree.** The larger the region, the deeper its tree, and the delays add up along a chain of acknowledges. `click_node` therefore holds two click gates: one clocks the phase register only, the other is the root of the click tree. The time between the two gates is read from the SDF file and added to the required time of the data.
 
 <!-- results -->
