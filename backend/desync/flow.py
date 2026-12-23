@@ -52,7 +52,7 @@ PLATFORMS = {
                          {}, "X", ("A", "B"), "B", 0.36, 0.75),
     "gf180": Platform("gf180", "gf180", _GF + "tt_025C_5v00.lib.gz",
                       dict(ss=_GF + "ss_125C_4v50.lib.gz", ff=_GF + "ff_n40C_5v50.lib.gz"),
-                      "Z", ("A1", "A2"), "A2", 0.45, 0.9, ("CORNER=TC",)),
+                      "Z", ("A1", "A2"), "A2", 0.45, 0.9, ("CORNER=TC", "PWR_NETS_VOLTAGES=", "GND_NETS_VOLTAGES=")),
 }
 
 
