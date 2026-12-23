@@ -1,0 +1,102 @@
+\documentclass[conference]{IEEEtran}
+\usepackage{amsmath,amssymb,amsthm,booktabs,graphicx,algorithm,algpseudocode,tikz,xcolor,url,microtype}
+\usetikzlibrary{arrows.meta,positioning,fit,calc}
+\newtheorem{theorem}{Theorem}
+\newtheorem{lemma}{Lemma}
+\input{numbers}
+\begin{document}
+\title{Timing-Driven Desynchronisation of Synchronous RTL\\with Certified Click Control and an Open Sign-Off Flow}
+\author{\IEEEauthorblockN{Draft --- authors omitted}}
+\maketitle
+
+\begin{abstract}
+Desynchronisation replaces the clock of a synchronous design by handshakes. We
+present an open tool that converts synchronous Verilog into two-phase
+bundled-data circuits with click controllers and takes them through placement,
+routing and sign-off with public tools and libraries. Three results make the
+conversion systematic. (1)~The strongly connected components of the register
+graph are the finest partition into self-timed regions that needs no added
+storage. (2)~For a given partition, a maximum cycle ratio bounds the cycle time of
+\emph{every} correct control network from below, and the plain request/acknowledge
+network attains it; speed is thus decided by the partition alone. We use the bound
+to choose regions for a target cycle time. (3)~Bundling constraints may be met by any
+causal path, which lets us remove comparators and delay lines without losing speed.
+An independent checker re-derives the marked graph from the emitted
+Verilog and certifies liveness, safety and ordering; routed designs are signed off
+on extracted parasitics, proved equivalent to the reference, and simulated with
+back-annotated delays. \AbstractResults
+\end{abstract}
+
+\section{Introduction}
+A synchronous circuit is clocked for its slowest corner. A bundled-data circuit
+carries its own timing reference: a delay line next to the logic, which slows down
+and speeds up with it. \emph{Desynchronisation}~\cite{cortadella2006} derives such a
+circuit from ordinary synchronous RTL. The designer keeps the language, the
+verification environment and the synthesis tool.
+
+Three obstacles remain in practice. First, existing flows build on commercial
+synthesis and place-and-route tools~\cite{zhang2018edge,wang2024}, which makes results
+hard to reproduce. Second, the correctness of the control network is
+delicate: a published controller was later shown to violate flow
+equivalence~\cite{paykin2020}. Third, the question how many local clocks a design
+should have is usually answered by hand or by the module hierarchy.
+
+This paper addresses all three for click-based circuits~\cite{peeters2010click}, in
+which every path starts and ends at a flip-flop and which therefore suit
+standard cells and static timing analysis. Our contributions are:
+\begin{itemize}
+\item a characterisation of the valid register partitions (Theorem~\ref{th:scc}) and a
+lower bound on the cycle time that any correct network over a partition can reach
+(Theorem~\ref{th:bound}), with an algorithm that selects regions for a target cycle time;
+\item control minimisation under bundling constraints that count every causal path,
+compared with exact optima from an SMT solver;
+\item an independent checker for the emitted netlist, validated by exhaustive
+state exploration and mutation;
+\item an open flow from RTL to a routed, signed-off layout on two public process
+kits, in which every run is checked by timing analysis on a marked graph, formal
+equivalence and timed simulation.
+\end{itemize}
+We also report where the approach does \emph{not} pay off: with typical delays the
+asynchronous versions are slower than their references.
+
+\section{Related Work}
+\textbf{Desynchronisation.} Cortadella et al.~\cite{cortadella2006} replace flip-flops by
+latches with four-phase controllers and verify the control as a marked graph.
+Paykin et al.~\cite{paykin2020} formalised flow equivalence in Coq and found a
+counterexample for one of the controllers. Davare et al.~\cite{davare2004} reduce
+the overhead with two methods, clustering of latch controllers and a separation
+analysis that removes control edges off the critical cycle. Our bound and
+Algorithm~\ref{alg:merge} address the same trade-off for flip-flop based click
+circuits, and we minimise requests, acknowledges and delay lines together under
+explicit bundling constraints. Law et al.~\cite{law2008} optimise control networks of
+asynchronous pipelines with branch and bound under a throughput constraint.
+
+\textbf{Flows.} Edge~\cite{zhang2018edge} converts RTL to bundled-data latch designs with
+open scripts on top of commercial tools. Wang et al.~\cite{wang2024} report a flow
+from RTL to GDS, also on commercial tools. Yak~\cite{yak2023} is an open bundled-data
+language with constraint generation; its input is not synchronous RTL.
+
+\input{theory}
+\input{flow}
+\input{evaluation}
+
+\section{Limitations}
+Memories are mapped to flip-flops, and the input must have one clock and one
+reset. Every region clicks for every token; clock gating inside a region is not
+inferred, so a synchronous design with clock gating remains the better choice for
+idle power. The sign-off uses one delay per arc and corner and covers local variation
+only by the margin. Controllers are arranged statically; arbitration and
+conditional token flow are outside the model. The environment is assumed to
+follow the two-phase protocol, and the reset pulse to be longer than the longest
+data path. No circuit was fabricated.
+
+\section{Conclusion}
+The structure of a desynchronised design follows from two graphs. The register
+graph fixes which partitions are possible, and a weighted version of it fixes how
+fast each of them can run. Control optimisation then only decides about area. With
+these results the conversion of synchronous RTL to a signed-off bundled-data
+layout needs no manual timing constraints and runs on public tools alone.
+
+\bibliographystyle{IEEEtran}
+\bibliography{refs}
+\end{document}

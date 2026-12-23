@@ -1,0 +1,170 @@
+\section{Model}\label{sec:model}
+\subsection{Reference and regions}
+The input is a synchronous module with one clock and one reset. After
+elaboration, every register $r$ has a reset value and a next-state function.
+A \emph{partition} $\pi$ groups the registers into \emph{regions}; all registers
+of a region share one click. The \emph{dependency graph} $G_\pi$ has an edge
+$i\to j$ if a register of region $j$ reads a register of region $i$. The
+environment contributes the source $\mathit{in}$ and the sink $\mathit{out}$.
+
+\subsection{Click controllers as marked graphs}
+The controller of node $v$ holds one phase bit, reset to~0, and toggles it at
+each click. It clicks when all of its comparators agree. A comparator looks at
+its own phase and at the (possibly delayed) phase of a peer~$u$. Let $v(k)$ be
+the $k$-th click of $v$ after reset.
+\begin{itemize}
+\item An \emph{equal} comparator lets $v(k{+}1)$ happen after $u(k)$: a marked-graph
+edge $u\to v$ with one token.
+\item A \emph{differ} comparator lets $v(k{+}1)$ happen after $u(k{+}1)$: an edge
+$u\to v$ without a token.
+\end{itemize}
+A phase bit only shows a click count modulo two, so this correspondence holds as
+long as every place carries at most one token.
+
+\begin{lemma}\label{lem:bounded}
+If every edge of the marked graph lies on a cycle with exactly one token and no
+cycle is token-free, the click network and the marked graph have the same click
+sequences.
+\end{lemma}
+\begin{proof}
+Token counts on cycles are invariant~\cite{commoner1971}, so each place holds
+$0$ or $1$ token in the marked graph. The number of tokens on $u\to v$ is
+$m_0+n_u-n_v$, with $n$ the click counts and $m_0$ the initial marking. With
+this number in $\{0,1\}$, it equals one exactly if the parity test of the
+comparator succeeds. By induction over the clicks, both systems enable the same
+nodes.
+\end{proof}
+
+\subsection{Correctness conditions}\label{sec:conditions}
+A register network is a \emph{full} pipeline after reset: each region holds one
+valid token, its reset value. For a dependency $i\to j$, click $j(k{+}1)$ has to
+capture the value that $i$ stored at its $k$-th click. This gives the conditions
+\begin{description}
+\item[C1] no cycle is token-free (liveness);
+\item[C2] every place holds at most one token;
+\item[C3] for every dependency $i\to j$ with $i\ne j$ there is a path $i\leadsto j$
+with at most one token, and a token-free path $j\leadsto i$;
+\item[C4] all registers of a region are driven by one click and the common reset;
+\item[B1] some path $i\leadsto j$ with at most one token has a minimum delay of at
+least $D_{ij}(1+m)$, where $D_{ij}$ is the required launch-to-capture time
+(data arrival, setup and capture latency) and $m$ the margin;
+\item[B2] the token-free path $j\leadsto i$ is longer than the hold requirement.
+\end{description}
+For $i=\mathit{in}$ the vector $k{+}1$ is launched by request $k{+}1$, so the
+first path must be token-free, and the second may use the token of the
+environment's answer.
+
+\begin{theorem}[Flow equivalence]\label{th:flow}
+Under C1--C4, B1 and B2, the value stored by each register at its $k$-th click
+equals its value after the $k$-th clock edge of the synchronous reference.
+\end{theorem}
+\begin{proof}
+Induction over the clicks in a causal order. The base case is the common reset
+state. For click $j(k{+}1)$ and a dependency $i\to j$, the first path of C3
+orders $i(k)$ before $j(k{+}1)$ and B1 leaves enough time for the value of
+$i(k)$ to arrive. The second path orders $j(k{+}1)$ before $i(k{+}1)$ and B2 keeps
+the value stable during the capture. All registers read by $j$ thus hold their
+$k$-th values, which by induction are those of the reference, and the
+combinational logic is unchanged.
+\end{proof}
+The theorem does not require a request per dependency. Any causal path counts;
+this is what Section~\ref{sec:minimise} exploits.
+
+\section{Choosing the regions}\label{sec:regions}
+\subsection{The finest partition}
+\begin{theorem}[Partition]\label{th:scc}
+A control network that satisfies C1 and C3 for a partition $\pi$ without added
+storage exists if and only if $G_\pi$ is acyclic apart from self loops. The
+strongly connected components of the register graph are therefore the finest
+partition, and every other valid partition is a coarsening of it.
+\end{theorem}
+\begin{proof}
+C3 demands a token-free path $j\leadsto i$ for every dependency $i\to j$ between
+different regions. Along a dependency cycle of length two or more these paths
+concatenate to a token-free closed walk, which contradicts C1. Conversely, the
+\emph{direct} network has for each dependency a request $i\to j$ with one token
+and an acknowledge $j\to i$ without. Its token-free edges reverse an acyclic
+graph. Each request and its acknowledge form a cycle with one token, which gives
+C2. The edges of the environment add no token-free cycle, since a path back to
+$\mathit{in}$ passes the token of its answer.
+\end{proof}
+A finite-state machine with its data path often is a single component: no
+partition of it is possible without adding storage.
+
+\subsection{A lower bound on the cycle time}
+Splitting registers over several regions has a price. Let $a$ be the smallest
+latency of a controller arc. Attach the weight $D_{ij}(1+m)$ and one token to
+every request edge of the direct network, and the weight $a$ and no token to
+every acknowledge edge. Call the maximum cycle ratio of this graph
+$\lambda^\ast(\pi)$.
+
+\begin{theorem}[Cycle bound]\label{th:bound}
+Every control network that satisfies C1--C3 and B1 for $\pi$ has a cycle time of
+at least $\lambda^\ast(\pi)$. The direct network attains it up to the
+quantisation of its delay lines and, if several regions read inputs, the latency of
+the node that joins their acknowledges.
+\end{theorem}
+\begin{proof}
+Take a critical cycle of the weighted graph. Replace each request edge by the
+path of B1 and each acknowledge edge by the token-free path of C3. The result is
+a closed walk of the given network. It has no more tokens than the cycle, and no
+less delay, because B1 bounds the first kind of path and each path of the second
+kind enters at least one controller (an answer of the environment has a token and
+is counted without delay). By C1 the walk has a token. It decomposes
+into cycles, at least one of which has a ratio of at least $\lambda^\ast(\pi)$.
+The edges of the direct network are those of the weighted graph itself.
+\end{proof}
+Two consequences follow. First, removing comparators or sharing delay lines
+cannot make the circuit faster than the direct network; control optimisation is
+about area and energy. Second, only the partition decides about speed. A
+dependency $i\to j$ costs at least
+$D_{ij}(1+m)+a\,\ell_{ij}$, where $\ell_{ij}$ is the number of dependencies on the
+longest path from $i$ to $j$: a value that skips many pipeline levels makes the
+launching region wait for a ripple of acknowledges. With one region,
+$\lambda^\ast=\max D(1+m)$.
+
+\subsection{Regions for a target cycle time}\label{sec:timed}
+Algorithm~\ref{alg:merge} starts from the strongly connected components, with the
+delays measured after synthesis. While the cycle ratio exceeds the target, it
+merges two regions joined by an acknowledge of the critical cycle, together with
+all regions on paths between them, which keeps the graph acyclic. The candidate
+with the smallest new ratio wins. Since a merge can lengthen another cycle, the
+descent is repeated with perturbed choices and the result with the most regions
+is kept.
+
+\begin{algorithm}[t]
+\caption{Regions for a target cycle time $T$}\label{alg:merge}
+\begin{algorithmic}[1]
+\State $\pi\gets$ strongly connected components of the register graph
+\While{$\lambda(\pi)>T$}
+  \State $C\gets$ critical cycle of the weighted graph of $\pi$
+  \For{each acknowledge $j\to i$ on $C$}
+    \State $\pi_{ij}\gets\pi$ with $i$, $j$ and all regions on paths $i\leadsto j$ merged
+  \EndFor
+  \State $\pi\gets\arg\min\lambda(\pi_{ij})$; stop if there is no candidate
+\EndWhile
+\end{algorithmic}
+\end{algorithm}
+
+\section{Minimising the control network}\label{sec:minimise}
+The direct network has one delay line per dependency and one comparator pair per
+region pair. Theorem~\ref{th:flow} allows any network with C1--C3, B1 and B2, so
+we look for the smallest one. The cost is the area of the comparators with their
+AND gates plus that of the delay lines, where one tapped line per source serves
+all of its successors.
+
+\textit{Greedy removal.} Comparators are tried in order of decreasing line length;
+one is removed if all conditions still hold. Removing a comparator removes a
+constraint, so no click gets later. Lines are then shortened by bisection to the
+smallest feasible length.
+
+\textit{Local search.} Removal alone stops at networks in which every single
+removal violates B1. A move drops or re-adds one comparator, lengthens lines on
+critical causal paths until all dependencies are covered again, and trims. It is
+accepted if the cost falls and the predicted cycle time stays within that of the
+direct network, which by Theorem~\ref{th:bound} is the best possible one.
+
+\textit{Reset.} Causal paths order clicks only for $k\ge1$. The initial tokens are
+covered by the contract that the reset pulse is longer than the longest data
+path; a delayed copy of the reset gates the nodes that could otherwise click as
+soon as the environment moves.

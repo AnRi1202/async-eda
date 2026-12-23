@@ -1,0 +1,2 @@
+bench	variant	platform	target_ns	regions	area_um2	control_um2	delay_um2	comparators	delay_units	attempts	cycle_ns	bound_ns	margin	hold_ns	hazard_ns	reset_ns	seconds
+uart	timed_min_cts	sky130hd	2.5	1	6187	135.1	151.4	5	43	2	3.724	3.451	0.2483	0.4726	1.951	2.996	118

@@ -1,0 +1,72 @@
+\section{Implementation}\label{sec:flow}
+\begin{figure}[t]\centering
+\begin{tikzpicture}[font=\footnotesize, node distance=3.2mm,
+ box/.style={draw=black!60, rounded corners=1.5pt, minimum width=46mm, minimum height=5.6mm, align=center, fill=blue!6},
+ chk/.style={draw=black!60, rounded corners=1.5pt, minimum width=27mm, minimum height=5.6mm, align=center, fill=green!8},
+ arr/.style={-{Latex[length=1.8mm]}, thick, black!70}]
+\node[box] (n) {normalise RTL, reset values};
+\node[box, below=of n] (p) {register graph, regions};
+\node[box, below=of p] (m) {minimise and emit control};
+\node[box, below=of m] (l) {synthesis, placement, click trees};
+\node[box, below=of l] (r) {routing, extraction};
+\node[box, below=of r] (s) {marked-graph sign-off, all corners};
+\node[chk, right=5mm of n] (c1) {simulation vs.\ source};
+\node[chk, right=5mm of m] (c2) {certificate C1--C4};
+\node[chk, right=5mm of r] (c4) {equivalence proof};
+\node[chk, right=5mm of s] (c5) {timed simulation};
+\draw[arr] (n)--(p); \draw[arr] (p)--(m); \draw[arr] (m)--(l); \draw[arr] (l)--(r); \draw[arr] (r)--(s);
+\draw[arr] (n)--(c1); \draw[arr] (m)--(c2); \draw[arr] (r)--(c4); \draw[arr] (s)--(c5);
+\draw[arr] (l.west) -- ++(-4mm,0) |- node[pos=0.25,left,align=right,xshift=-0.3mm]{\rotatebox{90}{measured delays}} (p.west);
+\end{tikzpicture}
+\caption{The flow. Blue: transformations. Green: checks that do not share code with the
+generator.}\label{fig:flow}
+\end{figure}
+
+\subsection{Front end}
+Yosys~\cite{yosys} elaborates the design to a word-level netlist (Fig.~\ref{fig:flow}). All
+storage is rewritten to flip-flops with one asynchronous reset. The reset value matters,
+since it is the first token of a region. Synchronous resets are often merged with other
+conditions by the time a register is recognised; we recover the values by a ternary
+fixpoint: assert the reset, leave all registers unknown, propagate constants, and repeat
+with the registers that became constant. The dependency graph is computed at word level.
+
+\subsection{Controllers and delay lines}
+A controller with $n$ peers consists of a phase flip-flop, $n$ exclusive-(n)or gates and an
+AND tree. A delay line of $N$ units uses $\lfloor N/6\rfloor$ delay cells and $N\bmod 6$ clock buffers.
+Delay cells give the most delay per area, buffers the resolution of \UnitSky\,ns
+(sky130) and \UnitGf\,ns (gf180). In gf180 the cells delay falling edges by up to 37\,\% more than
+rising ones. As a two-phase request alternates between both, the slower edge would set
+the cycle time; the line is therefore inverted halfway and again at its end.
+
+\subsection{Constraints and timing}
+Each click gate is the root of a propagated clock. One period budgets all data paths
+during placement and routing with OpenROAD~\cite{openroad2019}. Outputs are held until the environment
+answers, so the handshake is part of the budget of output paths. Controllers and lines
+are protected from resizing; phase registers are free to join the clock trees.
+
+Controllers form structural loops. A static timing analyser cuts every loop at an edge
+of its own choice, and the delay of this edge disappears from path reports and
+from the exported delay file. We observed request paths that silently vanished this way. In
+the analysis session we therefore split each click gate into a sink and a source and
+measure three kinds of quantities: the required separation $D_{ij}$ of every dependency
+including clock-tree latencies and setup, the minimum and maximum delay of every
+comparator arc, and the hold requirement.
+
+\subsection{Sign-off}
+The measured arcs weight the marked graph. Longest paths with at most one token give the
+guaranteed separation of each launch/capture pair, hence the bundling margin. Further checks are the
+hold slack on token-free return paths, the pulse width of each click, the time between a click and
+the earliest return of a peer (a comparator must drop first), and the reset sequence. The maximum
+cycle ratio predicts the cycle time. The loop closes on placement parasitics first and
+resizes the lines; only then the design is routed.
+
+\subsection{Independent checks}
+\emph{Certificate.} The checker reads the emitted Verilog, rebuilds the marked graph from the
+comparator connections and the dependency graph from the data path, and tests C1--C4. It shares no
+state with the generator.
+\emph{Equivalence.} In the routed netlist all clicks are tied to one clock. Registers are matched by
+name, and next-state and output functions are compared by combinational equivalence checking; designs whose
+state was re-encoded by synthesis are proved by induction and property-directed reachability.
+\emph{Timed simulation.} The routed netlist is simulated with annotated delays and all setup, hold,
+recovery and pulse-width checks, under three environment timings, and its output tokens are compared
+with the reference.

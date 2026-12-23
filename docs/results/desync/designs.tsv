@@ -1,0 +1,12 @@
+bench	registers	bits	scc_regions	scc_deps	scc_comparators	level_regions	level_deps	level_comparators
+pipe4	5	41	5	7	15	4	5	10
+spi	9	25	9	34	65	5	17	32
+gcd	3	34	1	3	5	1	3	5
+uart	15	79	13	46	83	4	16	29
+fpadd	16	206	16	24	49	4	5	10
+jpeg_qnr	70	481	70	232	395	16	49	83
+fir8	33	476	33	74	132	12	43	79
+cordic	51	632	51	200	350	13	39	66
+tpu4	57	775	57	194	332	8	34	61
+riscv32i	34	1056	1	4	8	1	4	8
+aes	46	562	24	67	130	5	14	26
