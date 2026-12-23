@@ -1,13 +1,18 @@
 bench	variant	platform	target_ns	regions	area_um2	control_um2	delay_um2	cycle_ns	lec	lec_method	seconds	comparators	delay_units	attempts	bound_ns	margin	hold_ns	hazard_ns	reset_ns
 pipe4	sync	sky130hd	2		1869	0	0	1.607	49/49	cec	61								
 pipe4	single_min	sky130hd	2	1	2092	120.1	80.08	2.411			185	4	4	3	2.017	0.2477	0.4327	0.8844	3.139
-pipe4	timed_min	sky130hd	2	3	2221	225.2	83.83	2.661			166	8	5	2	2.79	0.2509	0.4742	0.9071	3.118
 pipe4	level_min	sky130hd	2	4	2382	277.8	102.6	3.428			146	10	20	1	2.999	0.2409	0.9774	0.9365	3.095
 pipe4	scc_min	sky130hd	2	5	2551	404.1	122.6	3.656			295	15	32	6	3.075	0.309	1.403	0.8773	3.09
 spi	sync	sky130hd	1.5		1320	0	0	1.439	35/35	cec	54								
-spi	timed_min	sky130hd	1.5	4	1947	337.8	117.6	3.391			321	14	14	6	2.875	0.2965	0.4293	0.8957	3.491
+spi	scc_min	sky130hd	1.5	9	2541	678.2	136.4	6.601			403	26	19	4	5.987	0.2407	0.4278	1.107	3.305
 gcd	sync	sky130hd	2.8		3896	0	0	2.845	52/53	induction	240								
+gcd	single_min	sky130hd	2.8	1	5175	120.1	148.9	4.626			362	4	39	3	3.947	0.2786	0.514	2.994	3.099
 uart	sync	sky130hd	2.5		5781	0	0	2.431	94/94	cec	165								
+uart	single_min	sky130hd	2.5	1	5911	120.1	112.6	3.798			297	4	26	5	3.28	0.2735	0.4836	1.174	2.662
 fpadd	sync	sky130hd	3.5		1.456e+04	0	0	3.47	239/239	cec	267								
+fpadd	timed_min	sky130hd	3.5	12	1.662e+04	919.6	315.3	6.461			464	38	130	4	5.418	0.2791	0.3449	0.882	2.509
 jpeg_qnr	sync	sky130hd	2.9		2.954e+04	0	0	2.904			696								
+fir8	sync	sky130hd	5		5.505e+04	0	0	4.968			860								
+cordic	sync	sky130hd	3.4		5.589e+04	0	0	3.396			1049								
 tpu4	sync	sky130hd	5		8.168e+04	0	0	5.356			2039								
+riscv32i	sync	sky130hd	7		7.975e+04	0	0	7.173			3895								

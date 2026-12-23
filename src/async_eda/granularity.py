@@ -56,6 +56,35 @@ def cycle_bound(need: Need, ack: float, env: tuple[float, float] = (0.0, 0.0)) -
     return cycle_time(dependency_graph(need, ack, env))
 
 
+def budgets(need: Need, ack: float, env: tuple[float, float], cycle: float) -> Need:
+    """Longest separation each dependency may need on its own without raising the cycle time above ``cycle``.
+
+    Weighted with cycle * tokens - delay the graph has no negative cycle, and the lightest cycle
+    through a request edge is the slack of its dependency. ``cycle`` is raised to the bound of the
+    direct network if it lies below.
+    """
+    edges = dependency_graph(need, ack, env, join=True)
+    cycle = max(cycle, cycle_time(edges)[0])
+    out = {}
+    for target in {i for i, _ in need}:                       # lightest path from every node to the target
+        dist = {target: 0.0}
+        for _ in range(len(edges)):
+            changed = False
+            for e in edges:
+                if e.dst in dist:
+                    d = dist[e.dst] + cycle * e.tokens - e.delay
+                    if d < dist.get(e.src, math.inf) - 1e-9:
+                        dist[e.src], changed = d, True
+            if not changed:
+                break
+        for (i, j), d in need.items():
+            if i == target:
+                node = SINK if j == OUT else j
+                spare = cycle * (0 if i == IN else 1) - max(d - (env[1] if j == OUT else 0.0), ack) + dist[node]
+                out[i, j] = d + max(0.0, spare)
+    return out
+
+
 def coarsen(need: Need, where: dict) -> Need:
     out: Need = {}
     for (i, j), d in need.items():

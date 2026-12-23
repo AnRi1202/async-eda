@@ -2,7 +2,7 @@ import random
 import unittest
 
 from async_eda.desync import build_network
-from async_eda.granularity import coarsen, cycle_bound, dependency_graph, merge_for_cycle
+from async_eda.granularity import budgets, coarsen, cycle_bound, dependency_graph, merge_for_cycle
 from async_eda.minimize import Timing, feasible, minimize, objective, predicted_cycle, refine, size_direct
 from async_eda.regions import partition, quotient
 from async_eda.marked_graph import cycle_time, sccs
@@ -55,6 +55,18 @@ class GranularityTest(unittest.TestCase):
             edges = {(i, j) for i, j in quotient(design, merged) if i != j}
             comps = sccs(range(len(merged)), lambda v: [j for i, j in edges if i == v])
             self.assertEqual(len(comps), len(merged))
+
+    def test_budgets_fill_the_cycle_and_no_more(self):
+        rng = random.Random(5)
+        for _ in range(40):
+            _, _, _, _, need = case(rng)
+            target = cycle_time(dependency_graph(need, ACK, ENV, join=True))[0] * rng.choice((1.0, 1.3))
+            limit = budgets(need, ACK, ENV, target)
+            for dep, top in limit.items():
+                self.assertGreaterEqual(top, need[dep] - 1e-9)
+                at = lambda extra: cycle_time(dependency_graph({**need, dep: top + extra}, ACK, ENV, join=True))[0]
+                self.assertLessEqual(at(0.0), target + 1e-6)
+                self.assertGreater(at(0.01), target)
 
 
 if __name__ == "__main__":

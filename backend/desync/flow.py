@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "src"), str(Path(__file__).resolve().parent)]
 from async_eda.certify import certify                                     # noqa: E402
 from async_eda.desync import JOIN, SINK, Network, build_network, emit     # noqa: E402
-from async_eda.granularity import coarsen, cycle_bound, merge_for_cycle # noqa: E402
+from async_eda.granularity import budgets, coarsen, cycle_bound, merge_for_cycle # noqa: E402
 from async_eda.marked_graph import Edge, cycle_time, longest              # noqa: E402
 from async_eda.minimize import Timing, cost, minimize, objective, refine, separation, size_direct   # noqa: E402
 from async_eda.regions import IN, OUT, analyze, normalize, partition      # noqa: E402
@@ -100,8 +100,12 @@ def clocks(plat: Platform, net: Network, period: float, root: str = "u_fire") ->
                     "set_input_delay 0 -clock ck_io [all_inputs]", "set_output_delay 0 -clock ck_io [all_outputs]"]
 
 
-def place_sdc(plat: Platform, net: Network, period: float, credit: float, path: Path) -> None:
-    """Constraints for optimisation: one period budgets every data path."""
+def place_sdc(plat: Platform, net: Network, period: float, credit: float, path: Path, limits: dict | None = None) -> None:
+    """Constraints for optimisation.
+
+    One period is the budget of every data path, less what the handshakes of a skipping, input or
+    output dependency take from it (``limits``, see granularity.budgets).
+    """
     lines = clocks(plat, net, period)
     lines += ["set_false_path -from [get_ports rst_n]",
               "set_false_path -hold -from [get_clocks ck_io]", "set_false_path -hold -to [get_clocks ck_io]"]
@@ -113,9 +117,14 @@ def place_sdc(plat: Platform, net: Network, period: float, credit: float, path: 
                 lines.append(f"set_min_delay {-credit} -from [get_clocks ck_{i}] -to [get_clocks ck_{j}]")
     # An unconstrained handshake output gets the smallest and slowest buffer. An output is held until
     # its acknowledge returns, so the handshake has to fit into the budget of the output data as well.
-    if any(n == SINK for n in net.nodes):
+    if not limits and any(n == SINK for n in net.nodes):
         lines.append(f"set_output_delay {plat.handshake} -clock ck_io [all_outputs]")
         lines.append("set_output_delay 0 -clock ck_io [get_ports hs_*_o]")
+    ports = lambda d: "[get_ports -quiet {%s}]" % " ".join(limits["ports"][d]) if limits["ports"][d] else ""
+    for (i, j), limit in (limits or {}).get("budget", {}).items():
+        a, b = (ports("input") if i == IN else f"[get_clocks ck_{i}]"), (ports("output") if j == OUT else f"[get_clocks ck_{j}]")
+        if limit < period and a and b:
+            lines.append(f"set_max_delay {limit:.4f} -from {a} -to {b}")
     lines.append(f"set_max_delay {plat.handshake} -ignore_clock_latency -to [get_ports hs_*_o]")
     path.write_text("\n".join(lines) + "\n")
 
@@ -181,11 +190,11 @@ def queries(plat: Platform, net: Network, module: dict, period: float, sdc: Path
     if net.ack_source is not None:
         arcs.append(("in", None))
         specs.append(f"-from {start(net.ack_source)} -to [get_ports hs_ack_o]")
-    for n in net.nodes:
+    for n in net.nodes if stride == 1 else ():
         arcs.append(("own", n))
         specs.append(f"-from {start(n)} -through [get_pins u_ctl_{n}.*u_cmp/{plat.cmp_phase}] -to {fire(n)}")
     for n in net.nodes:
-        if net.gated(n):
+        if net.gated(n) and stride == 1:
             arcs.append(("go", n))
             specs.append(f"-from [get_ports rst_n] -to {fire(n)}")
     lines = clocks(plat, net, period, "u_root") + ["set_input_transition 0.08 [get_ports aeda_root]"]
@@ -365,10 +374,10 @@ def run_async(a, bench, plat: Platform, work: Path, source: Path) -> dict:
         cert = certify(rtl, top)
         if not cert.ok:
             raise RuntimeError(f"certificate: {cert.problems[:3]}")
-        place_sdc(plat, net, period, a.hold_credit, d / "place.sdc")
+        place_sdc(plat, net, period, a.hold_credit, d / "place.sdc", limits)
         return d, orfs(plat, top, nick, tag, [*cells, rtl], d / "place.sdc", a.util or bench.util, stage, d / "orfs.log", a.threads)
 
-    history = []
+    history, limits = [], None
     if a.policy == "timed":
         # Measure the finest partition after synthesis, then merge only what limits the cycle time.
         finest = size_direct(full, timing, a.margin)
@@ -390,7 +399,13 @@ def run_async(a, bench, plat: Platform, work: Path, source: Path) -> dict:
         full.go_buffers = go
     direct = size_direct(full, timing, a.margin)
     d, res = build(direct, "synth", "synth")
-    timing = to_timing(plat, direct, measure(plat, direct, module, period, res, d / "sta", stage="synth"), timing)
+    seen = measure(plat, direct, module, period, res, d / "sta", stage="synth")
+    timing = to_timing(plat, direct, seen, timing)
+    need = {k: timing.required(k) * (1 + a.margin) for k in full.deps}
+    spare = budgets(need, *latency(direct, seen), period * (1 + a.margin))
+    limits = dict(budget={k: v / (1 + a.margin) for k, v in spare.items()},
+                  ports={d: [p for p, v in module["ports"].items() if v["direction"] == d and p not in ("clk", "rst_n")]
+                         for d in ("input", "output")})
     net = shape(timing)
     extra, closed = 0.0, False
     trimmed, good = False, None                # good: a network that closed, while a shorter one is tried
