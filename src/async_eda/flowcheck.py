@@ -127,14 +127,17 @@ def sanitize_for_iverilog(netlist: str | Path, sdf: str | Path, out_dir: str | P
     return nv, ns
 
 
-def add_specify_from_sdf(models: str | Path, sdf: str | Path, out: str | Path) -> Path:
+def add_specify_from_sdf(models: str | Path, sdf: str | Path, out: str | Path, *, checks: bool = False) -> Path:
     """specify ブロックの無いセルモデルに、SDF の IOPATH に合わせた空の specify を差し込む。
 
     iverilog の $sdf_annotate は specify のモジュール経路（A *> X）にしか遅延を当てない。
     oss-cad-suite に付く sky130_fd_sc_hd.v は機能だけのモデルで specify が無いので、
     SDF に出てくるセル種別ごとに (入力 *> 出力) = 0; を足す（遅延の値は SDF が上書きする）。
+    checks=True では TIMINGCHECK に対応する $setup/$hold/$width/$recovery/$removal も足す
+    （Icarus 14 開発版が必要。限界値は SDF から入る）。
     """
     paths: dict[str, set[tuple[str, str]]] = {}
+    limits: dict[str, set[str]] = {}
     cell = None
     for line in Path(sdf).read_text().splitlines():
         m = re.search(r'\(CELLTYPE "([^"]+)"\)', line)
@@ -144,6 +147,11 @@ def add_specify_from_sdf(models: str | Path, sdf: str | Path, out: str | Path) -
         m = re.search(r"\(IOPATH (\S+) (\S+)", line)
         if m and cell:
             paths.setdefault(cell, set()).add((m.group(1), m.group(2)))
+        m = re.search(r"\((SETUP|HOLD|RECOVERY|REMOVAL|WIDTH) \((\w+ \w+)\)(?: \((\w+ \w+)\))?", line)
+        if m and cell and checks:
+            kind, data, clock = m.group(1).lower(), m.group(2), m.group(3)
+            args = {"hold": f"{clock}, {data}, 0", "width": f"{data}, 0"}.get(kind, f"{data}, {clock}, 0")
+            limits.setdefault(cell, set()).add(f"${kind}({args});")
 
     def inject(m: re.Match) -> str:
         name, body = m.group(1), m.group(2)
@@ -159,6 +167,7 @@ def add_specify_from_sdf(models: str | Path, sdf: str | Path, out: str | Path) -
         body = body.replace(");", ");\n" + wires, 1)
         glue = "".join(f"    buf ({o}, {o}__i);\n" for o in outs)
         spec = "".join(f"        ({i} *> {o}) = 0;\n" for i, o in sorted(paths[name]))
+        spec += "".join(f"        {c}\n" for c in sorted(limits.get(name, ())))
         return f"module {name} {body}{glue}    specify\n{spec}    endspecify\nendmodule"
 
     text = re.sub(r"module (\S+) (\(.*?)endmodule", inject, Path(models).read_text(), flags=re.S)

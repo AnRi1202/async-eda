@@ -1,0 +1,389 @@
+"""Synthesise, minimise, route and sign off a desynchronised design with ORFS.
+
+  /usr/bin/python3 backend/desync/flow.py aes --platform sky130hd --policy scc --mode min
+  /usr/bin/python3 backend/desync/flow.py aes --sync
+
+Results go to build/desync/<platform>/<bench>/<variant>/ and are summarised in result.json.
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import math
+import os
+import re
+import subprocess
+import sys
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(ROOT / "src"), str(Path(__file__).resolve().parent)]
+from async_eda.certify import certify                                     # noqa: E402
+from async_eda.desync import JOIN, SINK, Network, build_network, emit     # noqa: E402
+from async_eda.marked_graph import Edge, cycle_time, longest              # noqa: E402
+from async_eda.minimize import Timing, cost, minimize, separation, size_direct   # noqa: E402
+from async_eda.regions import IN, OUT, analyze, normalize, partition      # noqa: E402
+from designs import IMAGE, benches, fetch                                 # noqa: E402
+
+FLOW = "/OpenROAD-flow-scripts/flow"
+
+
+@dataclass
+class Platform:
+    name: str
+    cells: str
+    lib: str
+    corners: dict[str, str]
+    out: str                 # output pin of and2 / delay cell
+    fire: tuple[str, str]
+    cmp_phase: str           # comparator pin tied to the node's own phase
+    unit: float
+    base: float
+    flags: tuple[str, ...] = ()
+
+
+_GF = f"{FLOW}/platforms/gf180/lib/gf180mcu_fd_sc_mcu9t5v0__"
+PLATFORMS = {
+    "sky130hd": Platform("sky130hd", "sky130hd", f"{FLOW}/platforms/sky130hd/lib/sky130_fd_sc_hd__tt_025C_1v80.lib",
+                         {}, "X", ("A", "B"), "B", 0.36, 0.75),
+    "gf180": Platform("gf180", "gf180", _GF + "tt_025C_5v00.lib.gz",
+                      dict(ss=_GF + "ss_125C_4v50.lib.gz", ff=_GF + "ff_n40C_5v50.lib.gz"),
+                      "Z", ("A1", "A2"), "A2", 0.45, 0.9, ("CORNER=TC",)),
+}
+
+
+def docker(cmd: list[str], env: dict[str, str] | None = None, log: Path | None = None) -> None:
+    args = ["docker", "run", "--rm", "-u", f"{os.getuid()}:{os.getgid()}", "-v", f"{ROOT}:/work", "-w", "/work",
+            "-e", "HOME=/tmp"]
+    for k, v in (env or {}).items():
+        args += ["-e", f"{k}={v}"]
+    args += [IMAGE, "bash", "-c", 'source /OpenROAD-flow-scripts/env.sh >/dev/null; "$@"', "_", *cmd]
+    r = subprocess.run(args, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    if log:
+        log.write_text(r.stdout)
+    if r.returncode:
+        raise RuntimeError("container step failed:\n" + "\n".join(r.stdout.strip().splitlines()[-15:]))
+
+
+def inside(p: Path) -> str:
+    return f"/work/{p.resolve().relative_to(ROOT)}"
+
+
+def orfs(plat: Platform, top: str, nick: str, variant: str, files: list[Path], sdc: Path, util: int,
+         stage: str, log: Path, threads: int) -> Path:
+    base = f"/work/build/orfs/{{}}/{plat.name}/{nick}/{variant}"
+    target = dict(synth="synth", finish=base.format("logs") + "/6_report.log")[stage]
+    docker(["make", "-C", FLOW, "DESIGN_CONFIG=/work/backend/desync/config.mk", "WORK_HOME=/work/build/orfs",
+            f"PLATFORM={plat.name}", f"DESIGN_NAME={top}", f"DESIGN_NICKNAME={nick}", f"FLOW_VARIANT={variant}",
+            "VERILOG_FILES=" + " ".join(inside(f) for f in files), f"SDC_FILE={inside(sdc)}",
+            f"CORE_UTILIZATION={util}", f"NUM_CORES={threads}", *plat.flags, target], log=log)
+    return ROOT / "build/orfs/results" / plat.name / nick / variant
+
+
+def clocks(plat: Platform, net: Network, period: float, root: str = "u_fire") -> list[str]:
+    lines = [f"create_clock -name ck_{n} -period {period} [get_pins u_ctl_{n}.{root}/{plat.out}]" for n in net.nodes]
+    return lines + ["set_propagated_clock [all_clocks]", f"create_clock -name ck_io -period {period}",
+                    "set_input_delay 0 -clock ck_io [all_inputs]", "set_output_delay 0 -clock ck_io [all_outputs]"]
+
+
+def place_sdc(plat: Platform, net: Network, period: float, credit: float, path: Path) -> None:
+    """Constraints for optimisation: one period budgets every data path."""
+    lines = clocks(plat, net, period)
+    lines += ["set_false_path -from [get_ports rst_n]",
+              "set_false_path -hold -from [get_clocks ck_io]", "set_false_path -hold -to [get_clocks ck_io]"]
+    # The successor's acknowledge separates captures from the next launch. Its guaranteed
+    # part is credited here and re-checked on extracted parasitics.
+    if credit:
+        for i, j in net.deps:
+            if i != j and i != IN and j != OUT:
+                lines.append(f"set_min_delay {-credit} -from [get_clocks ck_{i}] -to [get_clocks ck_{j}]")
+    path.write_text("\n".join(lines) + "\n")
+
+
+def cut_spef(plat: Platform, spef: Path, out: Path) -> None:
+    """Move the output pin of every click gate to its u_root twin (see measure.tcl)."""
+    text = spef.read_text()
+    fires = re.findall(r"^\*(\d+) (u_ctl_\S*?)u_fire$", text, re.M)
+    top = 1 + max(int(n) for n in re.findall(r"^\*(\d+) \S+$", text, re.M))
+    new = {old: str(top + k) for k, (old, _) in enumerate(fires)}
+    names = "".join(f"*{new[old]} {prefix}u_root\n" for old, prefix in fires)
+    text = text.replace("*NAME_MAP\n", "*NAME_MAP\n" + names, 1)
+    text = re.sub(rf"\*(\d+):{plat.out}\b", lambda m: f"*{new.get(m[1], m[1])}:{plat.out}", text)
+    out.write_text(text)
+
+
+def merge_sdf(cut: Path, out: Path) -> None:
+    """Give the click gates the delays of their u_root twins again."""
+    text = cut.read_text()
+    text = re.sub(r" \(CELL\n  \(CELLTYPE \"[^\"]*\"\)\n  \(INSTANCE u_ctl_\S*u_fire\)\n.*?\n \)\n", "", text, flags=re.S)
+    text = re.sub(r"^ *\(INTERCONNECT aeda_root .*\n", "", text, flags=re.M)
+    out.write_text(text.replace("u_root", "u_fire"))
+
+
+def queries(plat: Platform, net: Network, module: dict, period: float, sdc: Path, plan: Path) -> list[tuple]:
+    """Write the measurement constraints and the query plan; return the arc list."""
+    fire = lambda n: "[get_pins {%s}]" % " ".join(f"u_ctl_{n}.u_fire/{p}" for p in plat.fire)
+    start = lambda n: {IN: "[get_ports hs_req_i]", OUT: "[get_ports hs_ack_i]"}.get(
+        n, f"[get_pins u_ctl_{n}.g.u_phase/CLK]")
+    names = lambda d: "{" + " ".join(p for p, v in module["ports"].items()
+                                     if v["direction"] == d and p not in ("clk", "rst_n")) + "}"
+    arcs: list[tuple] = []
+    specs: list[str] = []
+    order: dict[object, list[int]] = {}
+    for t in net.terms:
+        order.setdefault(t.src, [])
+        if t.buffers and t.buffers not in order[t.src]:
+            order[t.src].append(t.buffers)
+    for t in net.terms:
+        spec = f"-from {start(t.src)}"
+        if t.src == t.dst:
+            taps = sorted(order[t.src])
+            k = taps.index(t.buffers)
+            seg = t.buffers - (taps[k - 1] if k else 0)
+            spec += f" -through [get_pins u_dly_{t.src}_{k}.stage*{seg - 1}*.u_dly/{plat.out}]"
+        arcs.append(("term", t))
+        specs.append(f"{spec} -to {fire(t.dst)}")
+    if SINK in net.nodes:
+        arcs.append(("out", None))
+        specs.append(f"-from {start(SINK)} -to [get_ports hs_req_o]")
+    if net.ack_source is not None:
+        arcs.append(("in", None))
+        specs.append(f"-from {start(net.ack_source)} -to [get_ports hs_ack_o]")
+    for n in net.nodes:
+        arcs.append(("own", n))
+        specs.append(f"-from {start(n)} -through [get_pins u_ctl_{n}.*u_cmp/{plat.cmp_phase}] -to {fire(n)}")
+    for n in net.nodes:
+        if net.gated(n):
+            arcs.append(("go", n))
+            specs.append(f"-from [get_ports rst_n] -to {fire(n)}")
+    lines = clocks(plat, net, period, "u_root") + ["set_input_transition 0.08 [get_ports aeda_root]"]
+    for s in specs:                        # makes the AND inputs legal path endpoints
+        lines += [f"set_min_delay 0 {s}", f"set_max_delay {period} {s}"]
+    sdc.write_text("\n".join(lines) + "\n")
+    deps = []
+    for i, j in net.deps:
+        a = f"-from [get_ports -quiet {names('input')}]" if i == IN else f"-from [get_clocks ck_{i}]"
+        b = f"-to [get_ports -quiet {names('output')}]" if j == OUT else f"-to [get_clocks ck_{j}]"
+        deps.append(f"[list {i} {j} [list {a}] [list {b}]]")
+    deps.append("[list rst_n any [list -from [get_ports rst_n]] [list -to [all_clocks]]]")
+    body = "set deps [list " + " \\\n  ".join(deps) + "]\n"
+    body += "set arcs [list " + " \\\n  ".join(f"[list {k} [list {s}]]" for k, s in enumerate(specs)) + "]\n"
+    plan.write_text(body)
+    return arcs
+
+
+def measure(plat: Platform, net: Network, module: dict, period: float, results: Path, out: Path, *,
+            lib: str | None = None, synth: bool = False, netlist: bool = False) -> dict:
+    out.mkdir(parents=True, exist_ok=True)
+    arcs = queries(plat, net, module, period, out / "measure.sdc", out / "plan.tcl")
+    env = dict(LIB=lib or plat.lib, ODB=inside(results / ("1_synth.odb" if synth else "6_final.odb")),
+               SDC=inside(out / "measure.sdc"), PLAN=inside(out / "plan.tcl"), PERIOD=str(period), OUT=inside(out))
+    if not synth:
+        cut_spef(plat, results / "6_final.spef", out / "cut.spef")
+        env["SPEF"] = inside(out / "cut.spef")
+    if netlist:
+        env["NETLIST"] = "1"
+    docker(["openroad", "-no_init", "-no_splash", "-exit", "/work/backend/desync/measure.tcl"], env, out / "measure.log")
+    if netlist:
+        merge_sdf(out / "cut.sdf", out / "final.sdf")
+    number = lambda s: float(s) if s not in ("", "INF") else None
+    m: dict = dict(required={}, hold={}, term=[], own={}, go={}, summary={})
+    known = {str(n): n for n in [*net.nodes, IN, OUT]}
+    with (out / "data.tsv").open() as f:
+        for r in csv.DictReader(f, delimiter="\t"):
+            key = (known.get(r["src"], r["src"]), known.get(r["dst"], r["dst"]))
+            m["required"][key], m["hold"][key] = number(r["required"]), number(r["hold_need"])
+    with (out / "arcs.tsv").open() as f:
+        for (kind, what), r in zip(arcs, csv.DictReader(f, delimiter="\t"), strict=True):
+            pair = (number(r["min"]), number(r["max"]))
+            if pair[0] is None:
+                raise ValueError(f"no timing path for {kind} {what}; see {out}")
+            if kind == "term":
+                m["term"].append(pair)
+            elif kind in ("own", "go"):
+                m[kind][what] = pair
+            else:
+                m[kind] = pair
+    for line in (out / "summary.tsv").read_text().splitlines():
+        k, v = line.split("\t")
+        m["summary"][k] = float(v)
+    return m
+
+
+def graph(net: Network, m: dict, side: int) -> list[Edge]:
+    edges = [Edge(t.src, t.dst, t.tokens, p[side]) for t, p in zip(net.terms, m["term"], strict=True)]
+    if net.ack_source is not None:
+        edges.append(Edge(net.ack_source, IN, 1, m["in"][side]))
+    if SINK in net.nodes:
+        edges.append(Edge(SINK, OUT, 0, m["out"][side]))
+    return edges
+
+
+def signoff(net: Network, m: dict) -> dict:
+    """Bundling, hold, reset and controller-hazard slacks on the marked graph."""
+    edges = graph(net, m, 0)
+    tables = {s: longest(edges, s) for s in {d[0] for d in net.deps} | set(net.nodes) | {IN, OUT}
+              if any(s in (e.src, e.dst) for e in edges)}
+    rows, hold = [], []
+    for d in net.deps:
+        need = m["required"].get(d)
+        if need is None:
+            continue                       # a false dependency of the word-level analysis
+        got = separation(edges, d, tables[d[0]])
+        rows.append((d, need, got, got / need - 1))
+        if d[0] != d[1] and m["hold"].get(d) is not None and d[1] != OUT:
+            back = tables[d[1]].get(d[0], [None, None])[1 if d[0] == IN else 0]
+            hold.append((d, back - m["hold"][d]))
+        elif d[0] == d[1]:
+            hold.append((d, -m["hold"][d]))
+    # After phase j flips, every comparator of j must drop before a peer can answer.
+    hazard = []
+    for n in net.nodes:
+        loop = [longest(edges, n)[n][1]] if n in tables else [None]
+        if loop[0] is not None:
+            hazard.append((n, loop[0] - m["own"][n][1]))
+    reset = None
+    if m["go"] and m["required"].get(("rst_n", "any")) is not None:
+        reset = min(p[0] for p in m["go"].values()) - m["required"]["rst_n", "any"]
+    return dict(rows=rows, margin=min((r[3] for r in rows), default=math.inf), hold=min((h[1] for h in hold), default=math.inf),
+                hazard=min((h[1] for h in hazard), default=math.inf), reset=reset,
+                pulse=min(p[0] for p in m["own"].values()), cycle=cycle_time(graph(net, m, 1))[0])
+
+
+def to_timing(plat: Platform, net: Network, m: dict, old: Timing) -> Timing:
+    """Feed measured arcs back; the buffer delay is the observed average."""
+    t = Timing(unit=old.unit, base=old.base, ack=old.ack, level=old.level, default_data=0.05)
+    long = [(p[0], x.buffers) for x, p in zip(net.terms, m["term"]) if x.buffers >= 4]
+    if long:
+        t.unit = min((v - old.base) / n for v, n in long)
+        t.unit = max(0.6 * old.unit, min(1.5 * old.unit, t.unit))
+    for x, p in zip(net.terms, m["term"]):
+        t.arcs[x.src, x.dst, x.tokens] = max(0.0, p[0] - t.unit * x.buffers)
+    for d, v in m["required"].items():
+        if v is not None:
+            t.data[d] = v
+    return t
+
+
+def run_async(a, bench, plat: Platform, work: Path, source: Path) -> dict:
+    module = json.loads(source.read_text())["modules"][bench.top + "_sync"]
+    design = analyze(module)
+    period = a.period or bench.period[plat.name]
+    full = build_network(design, partition(design, a.policy, a.regions), bench.top)
+    cells = [ROOT / "cells" / plat.cells / f for f in ("click_node.v", "delay_line.v")]
+    nick = f"{a.bench}_{work.name}"
+    shape = (lambda t: size_direct(full, t, a.margin)) if a.mode == "direct" else (
+        lambda t: minimize(full, t, a.margin))
+    timing = Timing(unit=plat.unit, base=plat.base, default_data=0.6 * period)
+    top = bench.top + "_async"
+
+    def build(net: Network, tag: str, stage: str) -> tuple[Path, Path]:
+        d = work / tag
+        d.mkdir(parents=True, exist_ok=True)
+        rtl = emit(module, net, d / f"{top}.v")
+        cert = certify(rtl, top)
+        if not cert.ok:
+            raise RuntimeError(f"certificate: {cert.problems[:3]}")
+        place_sdc(plat, net, period, a.hold_credit, d / "place.sdc")
+        return d, orfs(plat, top, nick, tag, [*cells, rtl], d / "place.sdc", a.util or bench.util, stage, d / "orfs.log", a.threads)
+
+    history = []
+    direct = size_direct(full, timing, a.margin)
+    d, res = build(direct, "synth", "synth")
+    first = measure(plat, direct, module, period, res, d / "sta", synth=True)
+    timing = to_timing(plat, direct, first, timing)
+    net = shape(timing)
+    extra = 0.0
+    for attempt in range(1, a.max_routes + 1):
+        d, res = build(net, f"r{attempt}", "finish")
+        m = measure(plat, net, module, period, res, d / "sta", netlist=True)
+        s = signoff(net, m)
+        ok = s["margin"] >= a.margin and s["hold"] >= 0 and s["hazard"] > 0 and (s["reset"] is None or s["reset"] >= 0)
+        history.append(dict(route=attempt, **cost(net), margin=s["margin"], hold=s["hold"], cycle=s["cycle"], ok=ok))
+        print(f"{a.bench} {work.name} r{attempt}: " + json.dumps(history[-1]) + f" reset={s['reset']} hazard={s['hazard']:.3f}",
+              flush=True)
+        if ok:
+            break
+        if s["reset"] is not None and s["reset"] < 0:
+            full.go_buffers = net.go_buffers + math.ceil(-s["reset"] / plat.unit) + 1
+        extra = min(0.10, extra + 0.03)       # headroom for the next placement
+        measured = to_timing(plat, net, m, timing)
+        measured.data = {k: v * (1 + extra) for k, v in measured.data.items()}
+        for k, v in timing.arcs.items():
+            measured.arcs.setdefault(k, v)
+        timing = measured
+        net = shape(timing)
+    else:
+        raise RuntimeError(f"no closure after {a.max_routes} routes: {history}")
+    corners = {}
+    for name, lib in plat.corners.items():
+        mc = measure(plat, net, module, period * 3, res, d / f"sta_{name}", lib=lib, netlist=True)
+        sc = signoff(net, mc)
+        corners[name] = {k: sc[k] for k in ("margin", "hold", "hazard", "reset", "pulse", "cycle")}
+    return dict(history=history, regions=len(net.groups), deps=len(net.deps), cost=cost(net),
+                direct_cost=cost(size_direct(full, timing, a.margin)), summary=m["summary"],
+                signoff={k: s[k] for k in ("margin", "hold", "hazard", "reset", "pulse", "cycle")},
+                corners=corners, period=period, final=str(d.relative_to(ROOT)), results=str(res.relative_to(ROOT)))
+
+
+def run_sync(a, bench, plat: Platform, work: Path, source: Path) -> dict:
+    period = a.period or bench.period[plat.name]
+    top = bench.top + "_sync"
+    work.mkdir(parents=True, exist_ok=True)
+    sdc = work / "place.sdc"
+    sdc.write_text(f"create_clock -name clk -period {period} [get_ports clk]\nset_propagated_clock [all_clocks]\n"
+                   f"create_clock -name ck_io -period {period}\nset_input_delay 0 -clock ck_io [all_inputs -no_clocks]\n"
+                   "set_output_delay 0 -clock ck_io [all_outputs]\nset_false_path -from [get_ports rst_n]\n"
+                   "set_false_path -hold -from [get_clocks ck_io]\nset_false_path -hold -to [get_clocks ck_io]\n")
+    res = orfs(plat, top, f"{a.bench}_sync", "r1", [source.with_name(f"{top}.v")], sdc, a.util or bench.util, "finish",
+               work / "orfs.log", a.threads)
+    fmin = {}
+    summary = {}
+    for name, lib in {"typ": plat.lib, **plat.corners}.items():
+        out = work / f"sta_{name}"
+        out.mkdir(exist_ok=True)
+        docker(["openroad", "-no_init", "-no_splash", "-exit", "/work/backend/desync/sync_measure.tcl"],
+               dict(LIB=lib, ODB=inside(res / "6_final.odb"), SDC=inside(sdc), SPEF=inside(res / "6_final.spef"),
+                    OUT=inside(out)), out / "measure.log")
+        vals = dict(l.split("\t") for l in (out / "summary.tsv").read_text().splitlines())
+        fmin[name] = period - float(vals["wns_max"])
+        if name == "typ":
+            summary = {k: float(v) for k, v in vals.items()}
+    return dict(period=period, min_period=fmin, summary=summary, results=str(res.relative_to(ROOT)), final=str(work.relative_to(ROOT)))
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("bench")
+    ap.add_argument("--platform", default="sky130hd", choices=PLATFORMS)
+    ap.add_argument("--policy", default="level")
+    ap.add_argument("--regions", type=int)
+    ap.add_argument("--mode", default="min", choices=("min", "direct"))
+    ap.add_argument("--sync", action="store_true", help="route the synchronous reference instead")
+    ap.add_argument("--margin", type=float, default=0.20)
+    ap.add_argument("--hold-credit", type=float, default=0.3)
+    ap.add_argument("--period", type=float)
+    ap.add_argument("--util", type=int)
+    ap.add_argument("--max-routes", type=int, default=5)
+    ap.add_argument("--threads", type=int, default=2)
+    a = ap.parse_args()
+    fetch()
+    bench, plat = benches()[a.bench], PLATFORMS[a.platform]
+    base = ROOT / "build/desync" / plat.name / a.bench
+    tag = "sync" if a.sync else f"{a.policy}{a.regions or ''}_{a.mode}"
+    work = base / tag
+    begin = time.time()
+    source = normalize(bench.files, bench.top, base / tag / "rtl", **bench.options)
+    result = (run_sync if a.sync else run_async)(a, bench, plat, work, source)
+    result.update(bench=a.bench, variant=tag, platform=plat.name, seconds=round(time.time() - begin), top=bench.top)
+    (work / "result.json").write_text(json.dumps(result, indent=1))
+    print(json.dumps({k: v for k, v in result.items() if k not in ("history",)}), flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
